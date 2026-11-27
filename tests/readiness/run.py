@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -29,6 +30,7 @@ PHASES = ('build', 'seed', 'upgrade', 'cron_race', 'concurrency', 'faults', 'rec
 
 
 MIXED_PHASES = ('build', 'seed', 'mixed_workflows', 'mixed_jobs', 'mixed_compat', 'mixed_atomic', 'mixed_cli')
+FEATURE_PHASES = ('booking_limit', 'booking_limit_editor')
 PHASES += tuple(phase for phase in ('working_tree', *MIXED_PHASES) if phase not in PHASES)
 
 
@@ -184,6 +186,44 @@ class Audit:
         """Exercise ordinary HTTP routes, the version switch and concurrent writers."""
         from mixed_workflows import run_workflows
         run_workflows(self)
+
+    def booking_limit(self):
+        """Submit different free slots concurrently for the last place in one visitor's quota."""
+        from mixed_workflows import accepted, booking
+        self.restore(name='setup')
+        context = self.fixture('booking-limit-block')
+        before = self.mail_count()
+        start = threading.Barrier(2, timeout=10)
+
+        def reserve(slot):
+            """Start both HTTP calls together, with the same validated guest address."""
+            start.wait()
+            return booking(self, context, slot, 'parallel-quota@example.test')
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+            replies = list(workers.map(reserve, context['slots']))
+        winners = [slot for slot, reply in zip(context['slots'].values(), replies) if accepted(reply)]
+        errors = [json.loads(reply['body']).get('data') for reply in replies if not accepted(reply)]
+        quota_error = (len(errors) == 1 and isinstance(errors[0], str)
+                      and re.search(r'limit|maximum|quota|too many appointments', errors[0], re.I))
+        persisted = self.fixture('logical-slots')
+        cancel_tokens = self.fixture('summary')['stores']['rrze_appointment_cancel_tokens']['count']
+        mails = self.mail_count() - before
+        self.check('one-person-one-place-across-two-free-slots',
+                   len(winners) == 1 and bool(quota_error) and persisted['pending'] == winners
+                   and not persisted['booked'] and cancel_tokens == 1 and mails == 1,
+                   accepted=len(winners), pending=len(persisted['pending']), cancellation_tokens=cancel_tokens,
+                   messages=mails)
+
+    def booking_limit_editor(self):
+        """Duplicate a published offer in Gutenberg and verify both identities after reloading."""
+        self.restore(name='setup')
+        post = self.fixture('booking-limit-block')['post_id']
+        script = self.repo / 'tests/readiness/booking-limit-editor.mjs'
+        result = json.loads(self.command(['node', str(script), str(self.root), str(post)]))
+        self.check('editor-saves-personal-maximum-and-period', result.pop('settingsPersisted'))
+        self.check('duplicated-offer-has-its-own-persistent-quota',
+                   result['distinct'] and result['originalPreserved'] and result['copyPersisted'], **result)
 
     def mixed_jobs(self):
         """Verify native WordPress-Cron loss/recovery against stored record jobs."""
@@ -828,7 +868,7 @@ class Audit:
 
     def run(self, phases, keep_server=False):
         """Execute independent checks and persist unexpected harness errors separately."""
-        if any(phase not in (*PHASES, 'preview', 'baseline_preview', 'invalidate_session', 'shutdown') for phase in phases):
+        if any(phase not in (*PHASES, *FEATURE_PHASES, 'preview', 'baseline_preview', 'invalidate_session', 'shutdown') for phase in phases):
             raise RuntimeError('Unknown phase. Use only the documented audit phases.')
         try:
             for phase in phases:
@@ -858,5 +898,5 @@ if __name__ == '__main__':
                 MIXED_PHASES if (audit.root / 'candidate/includes/Storage/MixedRecordStore.php').is_file()
                 else tuple(phase for phase in PHASES if phase not in (*MIXED_PHASES[2:], 'working_tree')))
     audit.run(selected, arguments.keep_server)
-    if any(phase in PHASES for phase in selected):
+    if any(phase in (*PHASES, *FEATURE_PHASES) for phase in selected):
         sys.exit(1 if any(row['status'] == 'fail' for row in audit.results['checks']) else 0)

@@ -27,6 +27,29 @@ reproduzierten Konflikt beim Betrieb zweier Codeversionen. Die Positivkontrolle
 lässt diese Anfrage vor dem Paketwechsel abschließen. Der Test überwacht keine
 produktiven Server oder deren FPM-/CLI-Prozesse.
 
+## Abnahme des persönlichen Buchungslimits
+
+Für die schnellen Tests genügt `npm run test:unit -- --runInBand --watchman=false booking-limit`.
+Der erste Microtask verwendet `--runTestsByPath tests/booking-limit-block.test.ts`.
+Die Tests lesen alte und neue Blockattribute mit Gutenberg und buchen in einer
+isolierten PHP-Fixture mit fester Berliner Uhrzeit.
+
+Zwei zusätzliche Phasen prüfen den Speicher unter Parallelzugriff und das
+Duplizieren im echten Gutenberg-Editor. Beide starten aus dem leeren
+`setup.sql` einer vorbereiteten Audit-Installation. Für einen neuen Teststand
+in dieser Installation die folgenden Phasen ausführen.
+
+```sh
+python3 tests/readiness/run.py --root=/private/tmp/rrze-appointment-mixed-audit --phases=working_tree,build,booking_limit,booking_limit_editor
+```
+
+`booking_limit` erwartet bei zwei gleichzeitigen Anfragen auf verschiedene freie
+Slots genau eine Reservierung, einen Storno-Token und eine Mail. Der zweite
+Request muss das persönliche Limit als Grund nennen. `booking_limit_editor`
+setzt im Editor ein Maximum von zwei Terminen pro Monat, dupliziert das
+Angebot und prüft nach dem Neuladen die Einstellungen und beide Blockkennungen. Playwright verwendet sein Chromium
+oder mit `RRZE_AUDIT_BROWSER_CHANNEL=chrome` ein installiertes Chrome.
+
 ## Historische Prüfungen
 
 Die früheren [V1-Ergebnisse](UPDATE-REPORT.md) und [ursprünglichen Befunde](REPORT.md)

@@ -162,6 +162,28 @@ if ($mode === 'seed') {
         'slots' => $slots, 'tokens' => $tokens, 'opening' => $opening];
     update_option('rrze_audit_scenario', $result, false);
     flush_rewrite_rules(false);
+} elseif ($mode === 'booking-limit-block') {
+    update_option('timezone_string', 'Europe/Berlin');
+    $date = current_datetime()->modify('next Monday')->format('Y-m-d');
+    $attributes = [
+        'title' => 'Quota test consultation', 'personName' => 'Host', 'personEmail' => 'host@example.test',
+        'disableSso' => true, 'selectedDates' => [$date], 'startTime' => '09:00', 'endTime' => '11:00',
+        'duration' => 30, 'bookingLimit' => 1, 'bookingLimitPeriod' => 'week', 'bookingLimitId' => wp_generate_uuid4(),
+    ];
+    $post = wp_insert_post(['post_title' => 'Quota test', 'post_type' => 'page', 'post_status' => 'publish',
+        'post_content' => '<!-- wp:rrze/appointment ' . wp_json_encode($attributes) . ' /-->'], true);
+    if (is_wp_error($post)) {
+        throw new RuntimeException($post->get_error_message());
+    }
+    $fingerprint = AppointmentBlock::fingerprint($attributes);
+    $slots = ['first' => "$date 09:00-09:30", 'second' => "$date 10:00-10:30"];
+    foreach ($slots as $slot) {
+        if (is_wp_error(AppointmentBlock::resolvePublished($post, $fingerprint, $slot))) {
+            throw new RuntimeException('Both quota-test slots must be bookable before the parallel requests.');
+        }
+    }
+    $result = ['nonce' => wp_create_nonce('rrze_appointment_book'), 'post_id' => $post,
+        'block_id' => $fingerprint, 'slots' => $slots];
 } elseif ($mode === 'context') {
     $result = get_option('rrze_audit_scenario');
     $result['nonce'] = wp_create_nonce('rrze_appointment_book');
