@@ -104,6 +104,9 @@ export interface AppointmentAttributes {
 	showSlotsAsList: boolean;
 	color?: string;
 	style: string;
+	/** Booking Restrictions per Time Period */
+	bookingLimit?: number;
+	bookingLimitPeriod?: "week" | "day" | "month";
 }
 
 export interface TimeSlot {
