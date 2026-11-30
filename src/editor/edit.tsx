@@ -44,20 +44,24 @@ import {
 	scheduleIcon,
 } from './material-icons';
 import { useFaudirImport } from './faudir/use-faudir-import';
+import { useBookingLimitId } from './use-booking-limit-id';
 import { useMailTemplates } from './use-mail-templates';
 
 /**
  * Edits the saved schedule and previews the selected day using the current draft.
  *
  * @param root0               Gutenberg editing properties.
+ * @param root0.clientId      Gutenberg identity for this editor instance.
  * @param root0.attributes    Current block attributes.
  * @param root0.setAttributes Applies an undoable attribute change.
  * @return Appointment block editor.
  */
 export default function AppointmentEditor( {
+	clientId,
 	attributes,
 	setAttributes,
 }: AppointmentEditorProps ) {
+	useBookingLimitId( clientId, attributes.bookingLimitId, setAttributes );
 	const {
 		title,
 		dateOverrides,

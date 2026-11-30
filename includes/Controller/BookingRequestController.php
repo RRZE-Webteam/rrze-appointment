@@ -217,7 +217,7 @@ final class BookingRequestController
             'tpl_id' => $context['tpl_id'],
             'post_link' => $context['post_link'],
             'questions' => $context['questions'],
-        ];
+        ] + array_intersect_key($context, ['booking_origin' => true]);
     }
 
     /**

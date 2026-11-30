@@ -339,11 +339,11 @@ final class PublicPageRenderer
     /**
      * Renders a public error without exposing the WordPress error interface.
      */
-    public function renderError(string $message, int $statusCode = 410): void
+    public function renderError(string $message, int $statusCode = 410, string $appointmentUrl = ''): void
     {
         $this->prepareResponse($statusCode);
 
-        $homeUrl = home_url('/');
+        $homeUrl = $appointmentUrl === '' ? home_url('/') : wp_validate_redirect($appointmentUrl, home_url('/'));
         $siteName = get_bloginfo('name');
         $illustrationUrl = $this->getIllustrationUrl('error');
         $errorMessage = $message;

@@ -95,6 +95,22 @@ final class TokenManager
                 $expired[] = (string) $oldToken;
                 unset($pending[$oldToken]);
             }
+            if ($openingToken !== null && empty($meta['booking_origin']) && !empty($meta['post_link'])) {
+                $origin = AppointmentBlock::legacyOpeningOrigin($meta['post_link'], $slot);
+                if ($origin !== null) {
+                    $meta['booking_origin'] = $origin;
+                }
+            }
+            if (isset($meta['booking_origin'])) {
+                $policy = AppointmentBlock::currentLimit($meta['booking_origin']);
+                if ($policy === null) {
+                    throw AppointmentBlock::unidentifiedOffer();
+                }
+                if (($policy['bookingLimit'] ?? 0) > 0) {
+                    $active = array_filter($pending, static fn($entry) => self::isValidPendingEntry($entry, $now));
+                    BookingLimit::check($slot, $meta, $policy, $confirmedMeta, $active, $now);
+                }
+            }
             $tokens = self::removeSlotTokens($tokens, $slot, $expired);
             $token = wp_generate_uuid4();
             $cancelToken = self::generateToken($token);

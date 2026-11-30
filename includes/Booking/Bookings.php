@@ -58,11 +58,15 @@ final class Bookings
             $allMeta = self::getStoredMetadata();
             $expiredSlots = self::findExpiredSlots($slots, $allMeta, $retentionDays);
 
+            $history = BookingLimit::afterRetention(array_intersect_key($allMeta, $expiredSlots));
             if ($expiredSlots === []) {
+                if ($history !== null) {
+                    BookingStorage::setMany([], $history);
+                }
                 return 0;
             }
 
-            self::removeBookings($expiredSlots, $slots, $allMeta);
+            self::removeBookings($expiredSlots, $slots, $allMeta, $history);
 
             return count($expiredSlots);
         } catch (\Throwable $exception) {
@@ -347,12 +351,14 @@ final class Bookings
      * @param array<string, true> $remove Slots to cancel or expire.
      * @param array<int, mixed> $slots Stored booked slots.
      * @param array<string, mixed> $allMeta Stored booking metadata.
+     * @param array|null $history Expiring counts to save atomically with retention removals.
      * @return array<string, mixed> Remaining bookings' metadata for waitlist notification.
      */
     private static function removeBookings(
         #[\SensitiveParameter] array $remove,
         #[\SensitiveParameter] array $slots,
-        #[\SensitiveParameter] array $allMeta
+        #[\SensitiveParameter] array $allMeta,
+        ?array $history = null
     ): array {
         $remainingSlots = array_values(array_filter(
             $slots,
@@ -378,7 +384,7 @@ final class Bookings
             self::META_OPTION => $remainingMeta,
             TokenManager::CANCEL_OPTION => $tokens,
             TokenManager::PENDING_OPTION => array_diff_key($pending, $removedPending),
-        ]);
+        ], $history);
         foreach (array_keys($remove) as $slot) {
             BookingScheduler::clear(Reminder::CRON_HOOK, $slot);
             delete_option(self::getWaitlistLockOption($slot));

@@ -3503,3 +3503,35 @@ msgstr "Diese Personen verlieren den Zugriff auf Buchungen"
 #: includes/Admin/AccessSettings.php
 msgid "These roles apply to everyone on this website, including administrators, even when SSO is off."
 msgstr "Die ausgewählten Rollen gelten für alle Personen auf dieser Website, auch für Administratoren und bei ausgeschaltetem SSO."
+
+#: build/index.js
+msgid "Booking limit per person"
+msgstr "Buchungslimit pro Person"
+
+#: build/index.js
+msgid "Enter 0 for unlimited bookings."
+msgstr "Geben Sie 0 für unbegrenzt viele Buchungen ein."
+
+#: build/index.js
+msgid "Booking limit period"
+msgstr "Zeitraum für das Buchungslimit"
+
+#: build/index.js
+msgid "Calendar day"
+msgstr "Kalendertag"
+
+#: build/index.js
+msgid "Calendar week (Monday to Sunday)"
+msgstr "Kalenderwoche (Montag bis Sonntag)"
+
+#: build/index.js
+msgid "Calendar month"
+msgstr "Kalendermonat"
+
+#: includes/Booking/BookingLimit.php
+msgid "You have reached the booking limit for this offer and period."
+msgstr "Sie haben das Buchungslimit für dieses Angebot in diesem Zeitraum erreicht."
+
+#: includes/Booking/AppointmentBlock.php
+msgid "Please return to the appointment page and select your offer again."
+msgstr "Bitte kehren Sie zur Terminseite zurück und wählen Sie Ihr Angebot erneut aus."

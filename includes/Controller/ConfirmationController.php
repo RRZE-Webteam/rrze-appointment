@@ -34,6 +34,7 @@ final class ConfirmationController
         'person_name',
         'person_email',
         'booker_email',
+        'booking_origin',
         'booker_name',
         'booker_waitlist',
         'waitlist_notified_slots',
