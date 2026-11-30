@@ -16,6 +16,9 @@
       "type": "string",
       "default": ""
     },
+    "bookingLimitId": {
+      "type": "string"
+    },
     "bookingLimit": {
       "type": "number",
       "default": 0
