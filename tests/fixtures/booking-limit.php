@@ -25,7 +25,7 @@ require __DIR__ . '/booking-limit-wordpress.php';
  */
 function submitQuotaRequest(array $attributes, array $step): array {
     $_POST = [
-        'post_id' => '42', 'block_id' => AppointmentBlock::fingerprint($attributes),
+        'post_id' => (string) ($step['page'] ?? 42), 'block_id' => AppointmentBlock::fingerprint($attributes),
         'slot' => $step['slot'], 'nonce' => 'test-nonce', 'booker_name' => 'Visitor',
         'booker_email' => $step['email'] ?? 'lea@example.test',
     ];
@@ -77,6 +77,24 @@ $blocks = [
     'original' => ['bookingLimitId' => '91864bb1-2b69-4f80-acd5-19699c33f940'] + $base,
     'other' => ['bookingLimitId' => '12045516-34d2-43e4-b876-49925c51ec00'] + $base,
 ];
+/** Publishes the current offers either on one page or in a pattern shared by two pages. */
+function publishQuotaOffers(array $blocks, bool $shared): void {
+    $published = [];
+    foreach ($blocks as $attributes) {
+        $published[] = ['blockName' => 'rrze/appointment', 'attrs' => $attributes];
+    }
+    $GLOBALS['page']->post_content = wp_json_encode($shared
+        ? [['blockName' => 'core/block', 'attrs' => ['ref' => 83]]] : $published);
+    $GLOBALS['pattern']->post_content = wp_json_encode($published);
+    $GLOBALS['secondPage']->post_content = $GLOBALS['page']->post_content;
+}
+$pattern = new WP_Post();
+$pattern->ID = 83;
+$pattern->post_type = 'wp_block';
+$secondPage = new WP_Post();
+$secondPage->ID = 43;
+$shared = $scenario['settings']['shared'] ?? false;
+publishQuotaOffers($blocks, $shared);
 $results = [];
 $openingTokens = [];
 foreach ($scenario['steps'] as $step) {
@@ -86,11 +104,6 @@ foreach ($scenario['steps'] as $step) {
     switch ($step['action']) {
         case 'book':
         case 'subscribe':
-            $published = [];
-            foreach ($blocks as $attributes) {
-                $published[] = ['blockName' => 'rrze/appointment', 'attrs' => $attributes];
-            }
-            $page->post_content = wp_json_encode($published);
             $outcome = submitQuotaRequest($blocks[$block], $step);
             if ($step['action'] === 'subscribe' && $outcome['success']) {
                 $openingTokens[$slot] = quotaToken(BookingOpeningNotifier::OPTION, $slot);
@@ -98,6 +111,7 @@ foreach ($scenario['steps'] as $step) {
             break;
         case 'edit':
             $blocks[$block] = array_replace($blocks[$block], $step['attributes']);
+            publishQuotaOffers($blocks, $shared);
             break;
         case 'clock':
             $testNow = (new DateTimeImmutable($step['now'], wp_timezone()))->getTimestamp();
@@ -126,6 +140,11 @@ foreach ($scenario['steps'] as $step) {
             $outcome['removed'] = Bookings::cleanupExpired(0);
             $outcome['retainsVisitorEmail'] = str_contains(serialize($options), 'lea@example.test');
             break;
+        case 'legacyOpening':
+            $entries = BookingStorage::get(BookingOpeningNotifier::OPTION);
+            unset($entries[$openingTokens[$slot]]['meta']['booking_origin']);
+            BookingStorage::set(BookingOpeningNotifier::OPTION, $entries);
+            break;
         case 'legacy':
             // Historical booked metadata had no stable reference to the owning block.
             BookingStorage::setMany([
@@ -139,6 +158,7 @@ foreach ($scenario['steps'] as $step) {
     }
     $results[] = $outcome + [
         'pending' => TokenManager::getPendingSlots(), 'booked' => BookingStorage::get(Bookings::SLOTS_OPTION),
+        'historyGroups' => count(BookingStorage::quotaHistory()),
         'cancelTokens' => count(BookingStorage::get(TokenManager::CANCEL_OPTION)),
         'subscriptions' => count(BookingStorage::get(BookingOpeningNotifier::OPTION)), 'deliveries' => count($deliveries),
     ];

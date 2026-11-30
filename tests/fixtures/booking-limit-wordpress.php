@@ -54,6 +54,7 @@ namespace {
 
     class WP_Post {
         public int $ID = 42;
+        public string $post_type = 'page';
         public string $post_status = 'publish';
         public string $post_content = '';
     }
@@ -79,11 +80,13 @@ namespace {
     /** Suppresses the plugin deactivation hook. */
     function register_deactivation_hook(...$args): void {}
     /** Returns the one published page containing both synthetic blocks. */
-    function get_post($id): ?WP_Post { return $id === 42 ? $GLOBALS['page'] : null; }
+    function get_post($id): ?WP_Post { return match ($id) { 42 => $GLOBALS['page'], 43 => $GLOBALS['secondPage'], 83 => $GLOBALS['pattern'], default => null }; }
     /** Restores the published tree prepared by the scenario. */
     function parse_blocks(string $content): array { return json_decode($content, true, 512, JSON_THROW_ON_ERROR); }
     /** Encodes attributes for the real server-side fingerprint. */
     function wp_json_encode($value): string { return json_encode($value, JSON_THROW_ON_ERROR); }
+    /** Resolves the stored public link of a historical subscription. */
+    function url_to_postid(string $url): int { return $url === get_permalink($GLOBALS['page']) ? 42 : 0; }
     /** Represents WordPress's published post URL. */
     function get_permalink($post): string { return 'https://example.test/consultation'; }
     /** No custom imprint page is present. */

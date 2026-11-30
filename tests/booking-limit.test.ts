@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 
 type Period = 'day' | 'week' | 'month';
 type Settings = {
+	shared?: boolean;
 	bookingLimit?: number;
 	bookingLimitPeriod?: Period;
 	bookingMaxAdvance?: number;
@@ -14,9 +15,16 @@ type Step =
 			slot: string;
 			email?: string;
 			block?: 'other';
+			page?: 42 | 43;
 	  }
 	| {
-			action: 'confirm' | 'cancel' | 'cancelPending' | 'claim' | 'legacy';
+			action:
+				| 'confirm'
+				| 'cancel'
+				| 'cancelPending'
+				| 'claim'
+				| 'legacy'
+				| 'legacyOpening';
 			slot: string;
 	  }
 	| { action: 'edit'; attributes: Record< string, unknown > }
@@ -32,6 +40,7 @@ interface Result {
 	subscriptions: number;
 	deliveries: number;
 	removed?: number;
+	historyGroups?: number;
 }
 
 /**
@@ -271,6 +280,76 @@ describe( 'personal booking limit', () => {
 		} );
 		expect( nextWeek.success ).toBe( true );
 		expectQuotaRejection( sameWeek );
+	} );
+
+	it( 'uses the current maximum and period for bookings made while unlimited', () => {
+		const [ initial, , weekly, , daily, , increased ] = scenario(
+			{},
+			book( monday ),
+			{ action: 'edit', attributes: onePerWeek },
+			book( wednesday ),
+			{ action: 'edit', attributes: { bookingLimitPeriod: 'day' } },
+			book( wednesday ),
+			{
+				action: 'edit',
+				attributes: { bookingLimit: 3, bookingLimitPeriod: 'week' },
+			},
+			book( friday )
+		);
+		expect( initial.success ).toBe( true );
+		expectQuotaRejection( weekly );
+		expect( daily.success ).toBe( true );
+		expect( increased.success ).toBe( true );
+	} );
+
+	it( 'shares a synchronized offer across pages and isolates ordinary page copies', () => {
+		const steps: Step[] = [
+			book( monday ),
+			{ action: 'book', page: 43, slot: wednesday },
+		];
+		expectQuotaRejection(
+			scenario( { ...onePerWeek, shared: true }, ...steps )[ 1 ]
+		);
+		expect( scenario( onePerWeek, ...steps )[ 1 ].success ).toBe( true );
+	} );
+
+	it( 'prunes expired daily counts even when there are no more bookings to delete', () => {
+		const results = scenario(
+			onePerWeek,
+			book( monday ),
+			{ action: 'confirm', slot: monday },
+			{ action: 'clock', now: '2026-12-29 09:00' },
+			{ action: 'cleanup' },
+			{ action: 'cleanup' },
+			{ action: 'clock', now: '2027-01-04 00:00' },
+			{ action: 'cleanup' }
+		);
+		expect(
+			results.slice( 3 ).map( ( step ) => step.historyGroups )
+		).toEqual( [ 1, 1, 1, 0 ] );
+	} );
+
+	it( 'claims under the rule currently published and keeps ambiguous older links unconsumed', () => {
+		const later = '2026-12-28 09:30-10:00';
+		const results = scenario(
+			{ bookingMaxAdvance: 1440 },
+			{ action: 'clock', now: '2026-12-27 09:00' },
+			{ action: 'subscribe', slot: later },
+			book( monday ),
+			{ action: 'confirm', slot: monday },
+			{ action: 'edit', attributes: onePerWeek },
+			{ action: 'clock', now: '2026-12-27 09:30' },
+			{ action: 'claim', slot: later },
+			{ action: 'legacyOpening', slot: later },
+			{ action: 'claim', slot: later }
+		);
+		expectQuotaRejection( results[ 6 ] );
+		expect( results[ 8 ] ).toMatchObject( {
+			success: false,
+			subscriptions: 1,
+			pending: [],
+			message: expect.stringMatching( /return to the appointment page/i ),
+		} );
 	} );
 
 	it( 'allows a subscription, checks quota on claim and permits retry when a reservation is cancelled', () => {

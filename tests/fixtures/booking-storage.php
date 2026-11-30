@@ -306,7 +306,7 @@ function changePreference(string $slot): string
 $input = json_decode($argv[1] ?? '{}', true, 64, JSON_THROW_ON_ERROR);
 $scenario = $input['scenario'] ?? 'read';
 $key = base64_encode(str_repeat('test-key', 8));
-if (!in_array($scenario, ['legacy', 'missing-key'], true)) {
+if (!in_array($scenario, ['legacy', 'quota-retention-legacy', 'missing-key'], true)) {
     define('RRZE_APPOINTMENT_ENCRYPTION_KEY', match ($scenario) {
         'invalid-key' => 'invalid',
         'wrong-key' => base64_encode(str_repeat('otherkey', 8)),
@@ -470,6 +470,28 @@ if ($scenario === 'legacy') {
         $result = failure(static fn() => BookingStorage::initialize());
         $result['unchanged'] = $before === $wpdb->rows();
     }
+} elseif (str_starts_with($scenario, 'quota-retention-')) {
+    if ($scenario === 'quota-retention-encrypted') {
+        changePreference($slot);
+    }
+    $before = $wpdb->rows();
+    $history = [time() + 3600 => [hash('sha256', 'fixture') => 1]];
+    $updates = [
+        Bookings::SLOTS_OPTION => [$other],
+        Bookings::META_OPTION => [$other => $data[Bookings::META_OPTION][$other]],
+        TokenManager::CANCEL_OPTION => array_diff_key($data[TokenManager::CANCEL_OPTION], ['old-cancel' => true]),
+    ];
+    $wpdb->failWrite = $wpdb->writeCount + 2;
+    $result['failed'] = failure(static fn() => BookingStorage::setMany($updates, $history))['rejected'];
+    $result['rollback'] = $before === $wpdb->rows();
+    BookingStorage::release();
+    BookingStorage::setMany($updates, $history);
+    BookingStorage::release();
+    $result['retry'] = array_values(BookingStorage::get(Bookings::SLOTS_OPTION)) === [$other]
+        && BookingStorage::quotaHistory() === $history;
+    BookingStorage::setMany([], []);
+    BookingStorage::release();
+    $result['pruned'] = BookingStorage::quotaHistory() === [];
 } elseif ($scenario === 'rollback') {
     $wpdb->failWrite = 3;
     $result['failure'] = failure(static fn() => changePreference($slot))['rejected'];

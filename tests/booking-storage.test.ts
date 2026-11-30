@@ -98,6 +98,18 @@ describe( 'versioned booking records and lazy promotion', () => {
 		} );
 	} );
 
+	it.each( [ 'legacy', 'encrypted' ] )(
+		'rolls back and retries retention and quota history together in %s storage',
+		( mode ) => {
+			expect( run( 'quota-retention-' + mode ) ).toEqual( {
+				failed: true,
+				rollback: true,
+				retry: true,
+				pruned: true,
+			} );
+		}
+	);
+
 	it( 'checks unchanged source rows used for occupancy before accepting a write', () => {
 		expect( run( 'readset' ) ).toMatchObject( {
 			rejected: true,

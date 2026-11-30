@@ -49,13 +49,22 @@ final class BookingStorage
         update_option($name, $data, false);
     }
 
+    /** Reads the fixture's site-local quota counts. */
+    public static function quotaHistory(): array
+    {
+        return self::get('rrze_appointment_quota_history');
+    }
+
     /**
      * Applies a single domain operation to the in-memory fixture.
      *
      * @param array<string, array<mixed>> $updates Complete logical booking arrays.
      */
-    public static function setMany(array $updates): void
+    public static function setMany(array $updates, ?array $quotaHistory = null): void
     {
+        if ($quotaHistory !== null) {
+            $updates['rrze_appointment_quota_history'] = $quotaHistory;
+        }
         foreach ($updates as $name => $data) {
             self::set($name, $data);
         }

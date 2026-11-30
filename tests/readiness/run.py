@@ -189,8 +189,13 @@ class Audit:
 
     def booking_limit(self):
         """Submit different free slots concurrently for the last place in one visitor's quota."""
+        for encrypted in (False, True):
+            self.check_booking_limit_race(encrypted)
+
+    def check_booking_limit_race(self, encrypted):
+        """Exercise the same last-place race in plaintext and encrypted storage."""
         from mixed_workflows import accepted, booking
-        self.restore(name='setup')
+        self.restore(name='setup', encrypted=encrypted)
         context = self.fixture('booking-limit-block')
         before = self.mail_count()
         start = threading.Barrier(2, timeout=10)
@@ -209,7 +214,7 @@ class Audit:
         persisted = self.fixture('logical-slots')
         cancel_tokens = self.fixture('summary')['stores']['rrze_appointment_cancel_tokens']['count']
         mails = self.mail_count() - before
-        self.check('one-person-one-place-across-two-free-slots',
+        self.check('one-person-one-place-across-two-free-slots-' + ('encrypted' if encrypted else 'legacy'),
                    len(winners) == 1 and bool(quota_error) and persisted['pending'] == winners
                    and not persisted['booked'] and cancel_tokens == 1 and mails == 1,
                    accepted=len(winners), pending=len(persisted['pending']), cancellation_tokens=cancel_tokens,
