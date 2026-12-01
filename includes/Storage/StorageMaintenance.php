@@ -29,11 +29,15 @@ final class StorageMaintenance
         }
         BookingStorage::release();
         $lock = $network ? NetworkMigration::lockName(get_current_network_id()) : null;
-        $primary = $network ? PrimaryConnection::forTable($wpdb, $wpdb->blogs, 'blog_id') : null;
-        if ($lock !== null && self::networkValue($primary, 'SELECT GET_LOCK(%s, 0)', $lock) !== '1') {
-            throw new AppointmentException('Appointment network maintenance is already running or unavailable.');
-        }
+        $primary = $network ? PrimaryConnection::forTable($wpdb, $wpdb->blogs, 'blog_id', dedicated: true) : null;
+        $locked = false;
         try {
+            if ($lock !== null) {
+                if (self::networkValue($primary, 'SELECT GET_LOCK(%s, 0)', $lock) !== '1') {
+                    throw new AppointmentException('Appointment network maintenance is already running or unavailable.');
+                }
+                $locked = true;
+            }
             $upper = $network ? self::networkValue(
                 $primary,
                 'SELECT MAX(blog_id) FROM %i WHERE site_id = %d', $wpdb->blogs, get_current_network_id()
@@ -77,13 +81,14 @@ final class StorageMaintenance
             try {
                 BookingStorage::release();
             } finally {
-                if ($lock !== null) {
+                if ($locked) {
                     try {
                         self::networkValue($primary, 'SELECT RELEASE_LOCK(%s)', $lock);
                     } catch (\Throwable) {
                         // A disconnected session loses its lock. Preserve any inspection failure.
                     }
                 }
+                $primary?->closeDedicated();
             }
         }
     }

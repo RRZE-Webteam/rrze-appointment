@@ -130,6 +130,10 @@ final class ConfirmationController
                 $this->renderer->renderError($message, 500);
                 return;
             }
+            if ($exception instanceof AppointmentException && $exception->getCode() === 409) {
+                $this->renderer->renderError($exception->getMessage(), 409, (string) ($pendingMeta['post_link'] ?? ''));
+                return;
+            }
             wp_die(esc_html(AppointmentException::fromThrowable($exception)->getMessage()), '', ['response' => 500]);
         }
     }

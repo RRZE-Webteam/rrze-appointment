@@ -24,6 +24,22 @@ const fingerprint = ( attributes: Record< string, unknown > ): string => {
 };
 
 describe( 'appointment block fingerprint', () => {
+	it( 'keeps a synced pattern and its detached copy distinct in either page order', () => {
+		const result = execFileSync(
+			'php',
+			[ resolve( 'tests/fixtures/pattern-offers.php' ) ],
+			{ encoding: 'utf8' }
+		);
+		const expectedOrder = { pattern: 83, copy: 42, ambiguousLegacy: null };
+		expect( JSON.parse( result ) ).toEqual( {
+			orders: [ expectedOrder, expectedOrder ],
+			samePatternElsewhere: 83,
+			unambiguousLegacy: 83,
+			copyAbsentFromSecondPage: null,
+			postContentInsidePattern: 42,
+		} );
+	} );
+
 	it( 'is independent of associative attribute order', () => {
 		expect(
 			fingerprint( {

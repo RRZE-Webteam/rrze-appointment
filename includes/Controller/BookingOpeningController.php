@@ -281,7 +281,7 @@ final class BookingOpeningController
             'tpl_id' => $context['tpl_id'],
             'post_link' => $context['post_link'],
             'questions' => $context['questions'],
-        ] + array_intersect_key($context, ['booking_origin' => true]);
+        ] + array_intersect_key($context, ['booking_origin' => true, 'opening_selector' => true]);
     }
 
     /**

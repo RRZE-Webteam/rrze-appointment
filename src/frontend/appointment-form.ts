@@ -24,6 +24,9 @@ export function initializeAppointmentForms(): void {
 	const i18n = window.rrze_appointment?.i18n || {};
 	const frontendLocale = resolveFrontendLocale();
 	const weekdays = getWeekdayLabels( frontendLocale );
+	const forms = Array.from(
+		document.querySelectorAll< HTMLFormElement >( 'form.rrze-appointment' )
+	);
 
 	/**
 	 * Initializes independent selection and navigation state for this form.
@@ -977,6 +980,14 @@ export function initializeAppointmentForms(): void {
 		const storedSlot = sessionStorage.getItem( 'rrze_appt_slot' );
 		const storedPage = sessionStorage.getItem( 'rrze_appt_page' );
 		const storedBlock = sessionStorage.getItem( 'rrze_appt_block' );
+		// An SSO round trip can start on a cached page from before source-bound IDs.
+		const matchesLegacyBlock =
+			storedBlock === form.dataset.legacyBlockId &&
+			forms.every(
+				( other ) =>
+					other.dataset.legacyBlockId !== storedBlock ||
+					other.dataset.blockId === form.dataset.blockId
+			);
 		const storedIndex = storedSlot
 			? months.indexOf( storedSlot.slice( 0, 7 ) )
 			: -1;
@@ -987,7 +998,9 @@ export function initializeAppointmentForms(): void {
 			! allowBookingsWithoutSso &&
 			( ! storedPage ||
 				storedPage === window.location.href.split( '#' )[ 0 ] ) &&
-			( ! storedBlock || storedBlock === form.dataset.blockId )
+			( ! storedBlock ||
+				storedBlock === form.dataset.blockId ||
+				matchesLegacyBlock )
 		) {
 			for ( const key of [
 				'rrze_appt_slot',
@@ -1007,9 +1020,7 @@ export function initializeAppointmentForms(): void {
 		}
 	}
 
-	document
-		.querySelectorAll< HTMLFormElement >( 'form.rrze-appointment' )
-		.forEach( ( form, index ) => {
-			initializeAppointmentForm( form, `rrze-appt-${ index + 1 }` );
-		} );
+	forms.forEach( ( form, index ) => {
+		initializeAppointmentForm( form, `rrze-appt-${ index + 1 }` );
+	} );
 }

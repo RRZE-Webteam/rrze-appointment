@@ -10,6 +10,7 @@ defined('ABSPATH') || exit;
 final class PrimaryConnection
 {
     private ?string $schema = null;
+    private bool $ownsHandle = false;
 
     /**
      * Captures a handle already selected by WordPress for use in a native transaction.
@@ -28,20 +29,42 @@ final class PrimaryConnection
      * @param \wpdb $database WordPress database object, possibly a HyperDB drop-in.
      * @param string $table Physical WordPress table used to select the dataset.
      * @param string $keyColumn Primary key used in the routing hint for this table.
+     * @param bool $dedicated Open a separate session for an operation spanning site switches.
      * @return self|null Pinned writer, or null for the ordinary wpdb path.
      * @throws AppointmentException When HyperDB cannot supply a native writer and schema.
      */
-    public static function forTable(#[\SensitiveParameter] object $database, string $table, string $keyColumn = 'option_id'): ?self
+    public static function forTable(
+        #[\SensitiveParameter] object $database,
+        string $table,
+        string $keyColumn = 'option_id',
+        bool $dedicated = false
+    ): ?self
     {
         if (!$database instanceof \hyperdb) {
             return null;
         }
+        $primary = null;
         try {
+            $router = $database;
+            if ($dedicated) {
+                // Keep routing callbacks, server settings and the drop-in's connection setup.
+                // An empty private pool makes HyperDB open a separate writer for this table.
+                $router = clone $database;
+                $router->dbh = null;
+                $router->dbhs = [];
+                $router->db_connections = [];
+                $router->open_connections = [];
+                $router->persistent = false;
+            }
             // db_connect inspects the query to choose a writer. It does not execute the UPDATE.
             $route = $database->prepare('UPDATE %i SET %i = %i WHERE 1 = 0', $table, $keyColumn, $keyColumn);
-            $handle = $database->db_connect($database->remove_placeholder_escape($route));
+            $handle = $router->db_connect($database->remove_placeholder_escape($route));
             if ($handle instanceof \mysqli) {
+                if ($dedicated && ($handle === $database->dbh || in_array($handle, (array) $database->dbhs, true))) {
+                    throw new AppointmentException('The appointment network connection must be independent.');
+                }
                 $primary = new self($database, $handle);
+                $primary->ownsHandle = $dedicated;
                 $primary->schema = $primary->value('SELECT DATABASE()');
                 if ($primary->schema !== null && $primary->schema !== '') {
                     return $primary;
@@ -50,7 +73,24 @@ final class PrimaryConnection
         } catch (\Throwable) {
             // Drop-ins may throw connection errors that contain server or credential details.
         }
+        $primary?->closeDedicated();
         throw new AppointmentException('The appointment primary database connection is unavailable.');
+    }
+
+    /**
+     * Closes an independently owned network session, including after a failed lock attempt.
+     * Pooled site connections remain owned by the WordPress database router.
+     */
+    public function closeDedicated(): void
+    {
+        if ($this->ownsHandle) {
+            $this->ownsHandle = false;
+            try {
+                $this->handle->close();
+            } catch (\Throwable) {
+                // Its server-side lock also disappears if the session has already been lost.
+            }
+        }
     }
 
     /**

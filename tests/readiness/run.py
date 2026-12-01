@@ -30,7 +30,7 @@ PHASES = ('build', 'seed', 'upgrade', 'cron_race', 'concurrency', 'faults', 'rec
 
 
 MIXED_PHASES = ('build', 'seed', 'mixed_workflows', 'mixed_jobs', 'mixed_compat', 'mixed_atomic', 'mixed_cli')
-FEATURE_PHASES = ('booking_limit', 'booking_limit_editor')
+FEATURE_PHASES = ('booking_limit', 'booking_limit_editor', 'pattern_offers')
 PHASES += tuple(phase for phase in ('working_tree', *MIXED_PHASES) if phase not in PHASES)
 
 
@@ -193,32 +193,57 @@ class Audit:
             self.check_booking_limit_race(encrypted)
 
     def check_booking_limit_race(self, encrypted):
-        """Exercise the same last-place race in plaintext and encrypted storage."""
-        from mixed_workflows import accepted, booking
+        """Confirm two emailed guest requests concurrently against the last place in a quota."""
+        from mixed_workflows import accepted, booking, form
         self.restore(name='setup', encrypted=encrypted)
         context = self.fixture('booking-limit-block')
-        before = self.mail_count()
+        mail_dir = self.root / 'mail'
+        before = set(mail_dir.glob('*.eml'))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+            requests = list(workers.map(
+                lambda slot: booking(self, context, slot, 'parallel-quota@example.test'), context['slots']))
+        delivered = set(mail_dir.glob('*.eml')) - before
+        links = []
+        for path in delivered:
+            message = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+            plain = message.get_body(preferencelist=('plain',)).get_content()
+            token = re.search(r'[?&]rrze_appt_confirm=([a-fA-F0-9-]+)', plain)
+            if token:
+                links.append(self.config['nat_url'] + '?rrze_appt_confirm=' + token.group(1))
+        mode = 'encrypted' if encrypted else 'legacy'
+        pages = [self.http(link) for link in links]
+        empty = self.fixture('logical-slots') == {'booked': [], 'pending': []}
+        self.check('guest-emails-leave-both-slots-free-' + mode,
+                   all(accepted(reply) and json.loads(reply['body'])['data'].get('reserved') is False
+                       for reply in requests) and len(set(links)) == len(delivered) == 2 and empty,
+                   messages=len(delivered), slots_free=empty)
+        if len(set(links)) != 2:
+            return
+
         start = threading.Barrier(2, timeout=10)
 
-        def reserve(slot):
-            """Start both HTTP calls together, with the same validated guest address."""
+        def confirm(pair):
+            """Submit the two real confirmation forms simultaneously."""
+            link, page = pair
+            data = form(page, 'rrze_appt_questions_nonce')
             start.wait()
-            return booking(self, context, slot, 'parallel-quota@example.test')
+            return self.http(link, data)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
-            replies = list(workers.map(reserve, context['slots']))
-        winners = [slot for slot, reply in zip(context['slots'].values(), replies) if accepted(reply)]
-        errors = [json.loads(reply['body']).get('data') for reply in replies if not accepted(reply)]
-        quota_error = (len(errors) == 1 and isinstance(errors[0], str)
-                      and re.search(r'limit|maximum|quota|too many appointments', errors[0], re.I))
-        persisted = self.fixture('logical-slots')
-        cancel_tokens = self.fixture('summary')['stores']['rrze_appointment_cancel_tokens']['count']
-        mails = self.mail_count() - before
-        self.check('one-person-one-place-across-two-free-slots-' + ('encrypted' if encrypted else 'legacy'),
-                   len(winners) == 1 and bool(quota_error) and persisted['pending'] == winners
-                   and not persisted['booked'] and cancel_tokens == 1 and mails == 1,
-                   accepted=len(winners), pending=len(persisted['pending']), cancellation_tokens=cancel_tokens,
-                   messages=mails)
+            replies = list(workers.map(confirm, zip(links, pages)))
+        states = self.fixture('logical-slots')
+        statuses = sorted(reply['status'] for reply in replies)
+        quota_error = any(reply['status'] == 409 and re.search(r'booking limit|buchungslimit', reply['body'], re.I)
+                          for reply in replies)
+        self.check('one-person-one-confirmation-across-two-free-slots-' + mode,
+                   statuses == [200, 409] and quota_error and len(states['booked']) == 1
+                   and states['booked'][0] in context['slots'].values() and not states['pending'],
+                   statuses=statuses, confirmed=len(states['booked']), reserved=len(states['pending']))
+
+    def pattern_offers(self):
+        """Book the rendered synced pattern and its detached copy from the installed package."""
+        from pattern_offers import run_pattern_offers
+        run_pattern_offers(self)
 
     def booking_limit_editor(self):
         """Duplicate a published offer in Gutenberg and verify both identities after reloading."""
@@ -317,23 +342,27 @@ class Audit:
         package = json.loads((candidate / 'package.json').read_text())
         version = package['version']
         if 'files' in package:
-            # Stage exactly the release packer's entries, including hidden access rules.
+            # The packer copies source mtimes into the ZIP. Fix those in the disposable
+            # snapshot so repeat_build can compare the actual distributed archives.
+            snapshot_time = (candidate / 'package.json').stat().st_mtime
+            for path in candidate.rglob('*'):
+                if not path.is_symlink() and path.is_file():
+                    os.utime(path, (snapshot_time, snapshot_time))
+            # Exercise the distributed ZIP byte for byte, including hidden access rules.
             log += '\n' + self.command(['npm', 'run', 'plugin-zip'], cwd=candidate)
-            with zipfile.ZipFile(candidate / (package['name'] + '.zip')) as release:
-                paths = [candidate / Path(entry.filename).relative_to(package['name'])
-                         for entry in release.infolist() if not entry.is_dir()]
+            shutil.copyfile(candidate / (package['name'] + '.zip'), self.root / 'candidate.zip')
         else:
             # Historical V1 candidates predate the release manifest.
             paths = [path for path in candidate.rglob('*') if path.is_file()
                      and not {'node_modules', 'tests'}.intersection(path.relative_to(candidate).parts)]
+            with zipfile.ZipFile(self.root / 'candidate.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+                for path in sorted(paths):
+                    relative = path.relative_to(candidate)
+                    entry = zipfile.ZipInfo('rrze-appointment/' + relative.as_posix(), (2026, 10, 23, 0, 0, 0))
+                    entry.compress_type = zipfile.ZIP_DEFLATED
+                    entry.external_attr = 0o644 << 16
+                    archive.writestr(entry, path.read_bytes())
         (self.root / 'build.log').write_text(log)
-        with zipfile.ZipFile(self.root / 'candidate.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(paths):
-                relative = path.relative_to(candidate)
-                entry = zipfile.ZipInfo('rrze-appointment/' + relative.as_posix(), (2026, 10, 23, 0, 0, 0))
-                entry.compress_type = zipfile.ZIP_DEFLATED
-                entry.external_attr = 0o644 << 16
-                archive.writestr(entry, path.read_bytes())
         self.check('candidate-build-without-version-bump', version == source_version, version=version,
                    sha256=hashlib.sha256((self.root / 'candidate.zip').read_bytes()).hexdigest())
 

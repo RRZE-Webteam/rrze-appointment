@@ -51,9 +51,12 @@ read-after-write rules apply to the table selected for writing in this request.
 After a lost connection the operation fails and a fresh request can
 check the committed state on the primary.
 
-For a network-wide CLI check, Appointment selects the writable connection for
-the network's blogs table. It holds the network maintenance lock and reads
-the site ID batches on that connection. It checks inactive sites for remaining
+For a network-wide CLI check, HyperDB opens a separate writer session for the
+network's blogs table using the installation's routing and connection settings.
+That session holds the network maintenance lock and reads the site ID batches.
+Site switches can change schemas and evict connections in the regular pool
+while the inventory session stays open. The CLI closes it when the run ends.
+It checks inactive sites for remaining
 booking data on the writer for each site's options table. Each site's storage
 verification also uses that writer. The blogs and options tables can belong
 to different HyperDB datasets.

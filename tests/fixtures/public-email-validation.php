@@ -27,12 +27,13 @@ namespace RRZE\Appointment\Booking {
     class Bookings { public const SLOTS_OPTION = 'booked'; }
     class TokenManager {
         public static function getPendingSlots(): array { return []; }
-        public static function createPending($slot, $meta): string {
+        /** Records the issued reservation for this unlimited offer. */
+        public static function issueRequest($slot, $meta, $guestOffer): array {
             if ($GLOBALS['scenario']['storageFailure'] ?? false) {
                 throw new \RuntimeException('Synthetic Patient synthetic@example.test secret-token');
             }
             $GLOBALS['pending'][] = compact('slot', 'meta');
-            return 'test-token';
+            return ['token' => 'test-token', 'reserved' => true];
         }
         public static function createPendingCancelToken($token): string { return 'test-cancel-token'; }
         public static function confirmUrl($token): string { return 'https://example.test/confirm'; }

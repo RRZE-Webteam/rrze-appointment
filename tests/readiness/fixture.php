@@ -175,7 +175,7 @@ if ($mode === 'seed') {
     if (is_wp_error($post)) {
         throw new RuntimeException($post->get_error_message());
     }
-    $fingerprint = AppointmentBlock::fingerprint($attributes);
+    $fingerprint = AppointmentBlock::fingerprint($attributes, $post);
     $slots = ['first' => "$date 09:00-09:30", 'second' => "$date 10:00-10:30"];
     foreach ($slots as $slot) {
         if (is_wp_error(AppointmentBlock::resolvePublished($post, $fingerprint, $slot))) {

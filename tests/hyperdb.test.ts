@@ -69,28 +69,63 @@ describe( 'booking storage on HyperDB', () => {
 } );
 
 describe( 'network storage maintenance on HyperDB', () => {
-	it( 'finds a dormant site and its stored data even when both are missing on the replica', () => {
-		expect( run( 'network-maintenance' ) ).toEqual( {
+	it.each( [ 'network-maintenance', 'network-schema-changed' ] )(
+		'finds active and dormant sites on the independent inventory writer (%s)',
+		( scenario ) => {
+			expect( run( scenario ) ).toMatchObject( {
+				failure: { rejected: false },
+				reports: [
+					{ phase: 'preflight', site_id: 1, result: 'ok' },
+					{ phase: 'preflight', site_id: 2, result: 'ok' },
+					{ phase: 'preflight', checked: 2, skipped: 0, failed: 0 },
+				],
+				peakLocks: [ 1, 1, 1, 0 ],
+				released: true,
+				closed: true,
+			} );
+		}
+	);
+
+	it( 'finishes two inventory batches after other sites evict the pooled writer', () => {
+		const result = run( 'network-pool-churn' );
+		expect( result ).toMatchObject( {
 			failure: { rejected: false },
-			reports: [
-				{ phase: 'preflight', site_id: 1, result: 'ok' },
-				{ phase: 'preflight', site_id: 2, result: 'ok' },
-				{ phase: 'preflight', checked: 2, skipped: 0, failed: 0 },
-			],
-			peakLocks: [ 2, 1, 0 ],
 			released: true,
+			closed: true,
+			evictedNetworkWriter: true,
+		} );
+		expect( result.reports ).toHaveLength( 13 );
+		expect( result.reports[ 12 ] ).toEqual( {
+			phase: 'preflight',
+			checked: 2,
+			skipped: 10,
+			failed: 0,
 		} );
 	} );
 
-	it( 'stops the inspection when another site switches the network session to a different database', () => {
-		expect( run( 'network-schema-changed' ) ).toEqual( {
-			failure: {
-				rejected: true,
-				message: 'The appointment network maintenance lock was lost.',
-			},
-			reports: [ { phase: 'preflight', site_id: 1, result: 'ok' } ],
-			peakLocks: [ 2, 0, 0 ],
-			released: true,
+	it.each( [ 'network-lock-lost', 'network-inventory-schema-changed' ] )(
+		'stops before the next site if the independent inventory loses its lock or schema (%s)',
+		( scenario ) => {
+			expect( run( scenario ) ).toMatchObject( {
+				failure: {
+					rejected: true,
+					message:
+						'The appointment network maintenance lock was lost.',
+				},
+				reports: [ { phase: 'preflight', site_id: 1, result: 'ok' } ],
+				peakLocks: [ 1, 1, 0, 0 ],
+				released: true,
+				closed: true,
+			} );
+		}
+	);
+
+	it( 'closes the independent session when another run owns the lock', () => {
+		expect( run( 'network-lock-busy' ) ).toMatchObject( {
+			failure: { rejected: true },
+			reports: [],
+			peakLocks: [ 0, 0, 0, 0 ],
+			closed: true,
 		} );
 	} );
 } );

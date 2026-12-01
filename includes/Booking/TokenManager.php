@@ -75,6 +75,25 @@ final class TokenManager
         #[\SensitiveParameter] ?string $openingToken = null
     ): string
     {
+        return self::issueRequest($slot, $meta, null, $openingToken)['token'];
+    }
+
+    /**
+     * Issues confirmation and cancellation links for the selected offer.
+     * A guest requesting a limited offer gets an email request with no claim on the slot.
+     *
+     * @param string $slot Canonical local slot.
+     * @param array $meta Validated identity and published appointment details.
+     * @param array{post:int,fingerprint:string}|null $guestOffer Published reference for an unverified guest.
+     * @param string|null $openingToken Verified opening link to consume with the reservation.
+     * @return array{token:string,reserved:bool} Mail token and whether the slot is held.
+     */
+    public static function issueRequest(
+        #[\SensitiveParameter] string $slot,
+        #[\SensitiveParameter] array $meta,
+        ?array $guestOffer = null,
+        #[\SensitiveParameter] ?string $openingToken = null
+    ): array {
         try {
             $now = time();
             $booked = self::getOptionArray(Bookings::SLOTS_OPTION);
@@ -95,28 +114,32 @@ final class TokenManager
                 $expired[] = (string) $oldToken;
                 unset($pending[$oldToken]);
             }
-            if ($openingToken !== null && empty($meta['booking_origin']) && !empty($meta['post_link'])) {
-                $origin = AppointmentBlock::legacyOpeningOrigin($meta['post_link'], $slot);
+            if ($openingToken !== null && empty($meta['booking_origin'])) {
+                $origin = AppointmentBlock::openingOrigin($meta, $slot);
+                unset($meta['opening_selector']);
                 if ($origin !== null) {
                     $meta['booking_origin'] = $origin;
                 }
             }
+            $requiresProof = false;
             if (isset($meta['booking_origin'])) {
                 $policy = AppointmentBlock::currentLimit($meta['booking_origin']);
                 if ($policy === null) {
                     throw AppointmentBlock::unidentifiedOffer();
                 }
-                if (($policy['bookingLimit'] ?? 0) > 0) {
-                    $active = array_filter($pending, static fn($entry) => self::isValidPendingEntry($entry, $now));
-                    BookingLimit::check($slot, $meta, $policy, $confirmedMeta, $active, $now);
+                $limited = ($policy['bookingLimit'] ?? 0) > 0;
+                $requiresProof = $limited && $guestOffer !== null;
+                if ($limited && !$requiresProof) {
+                    BookingLimit::check($slot, $meta, $policy, $confirmedMeta, self::activeReservations($pending, $now), $now);
                 }
             }
             $tokens = self::removeSlotTokens($tokens, $slot, $expired);
             $token = wp_generate_uuid4();
             $cancelToken = self::generateToken($token);
             $expires = $now + self::PENDING_TTL;
-            $pending[$token] = [
-                'slot'    => $slot,
+            // Only a reserved slot enters the storage occupancy index. Both kinds expire normally.
+            $selection = $requiresProof ? ['requested_slot' => $slot, 'guest_offer' => $guestOffer] : ['slot' => $slot];
+            $pending[$token] = $selection + [
                 'meta'    => $meta,
                 'expires' => $expires,
                 'cancel_token' => $cancelToken,
@@ -149,7 +172,7 @@ final class TokenManager
                 self::PENDING_EXPIRY_HOOK,
                 $token
             );
-            return $token;
+            return ['token' => $token, 'reserved' => !$requiresProof];
         } catch (\Throwable $exception) {
             throw self::wrapException($exception);
         }
@@ -196,15 +219,24 @@ final class TokenManager
             $slots = BookingStorage::get(Bookings::SLOTS_OPTION);
             $allMeta = BookingStorage::get(Bookings::META_OPTION);
             if (in_array($slot, $slots, true) || isset($allMeta[$slot])) {
+                if (isset($entry['guest_offer'])) {
+                    throw new AppointmentException(__('This appointment is no longer available.', 'rrze-appointment'), 409);
+                }
                 throw new AppointmentException('This appointment is already booked.');
             }
             $pending = self::getOptionArray(self::PENDING_OPTION);
             $tokens = self::getOptionArray(self::CANCEL_OPTION);
             foreach ($pending as $otherToken => $other) {
                 if ((string) $otherToken !== $token && self::isValidPendingEntry($other)
-                    && $other['slot'] === $slot) {
+                    && ($other['slot'] ?? null) === $slot) {
+                    if (isset($entry['guest_offer'])) {
+                        throw new AppointmentException(__('This appointment is no longer available.', 'rrze-appointment'), 409);
+                    }
                     throw new AppointmentException('Conflicting reservations for this appointment must be resolved.');
                 }
+            }
+            if (isset($entry['guest_offer'])) {
+                self::checkVerifiedGuest($entry, $allMeta, $pending);
             }
             $tokens = self::removeSlotTokens($tokens, $slot, [$token]);
             $cancelToken = self::generateToken($slot);
@@ -223,6 +255,50 @@ final class TokenManager
         } catch (\Throwable $exception) {
             throw self::wrapException($exception);
         }
+    }
+
+    /**
+     * Revalidates the emailed guest selection under the same site lock as the confirmation write.
+     *
+     * @param array $entry Unexpired request, with its requested slot normalized for confirmation.
+     * @param array $confirmed Existing confirmed booking metadata.
+     * @param array $pending Site-local requests and reservations in the current snapshot.
+     * @throws AppointmentException When the offer changed, closed or its personal quota is exhausted.
+     */
+    private static function checkVerifiedGuest(
+        #[\SensitiveParameter] array $entry,
+        #[\SensitiveParameter] array $confirmed,
+        #[\SensitiveParameter] array $pending
+    ): void {
+        $offer = $entry['guest_offer'];
+        $context = AppointmentBlock::resolvePublished($offer['post'], $offer['fingerprint'], $entry['slot']);
+        if (is_wp_error($context)) {
+            throw new AppointmentException($context->get_error_message(), 409);
+        }
+        $origin = $entry['meta']['booking_origin'];
+        if (empty($context['disable_sso']) || ($context['booking_origin'] ?? null) !== $origin) {
+            throw AppointmentBlock::unidentifiedOffer();
+        }
+        $policy = AppointmentBlock::currentLimit($origin);
+        if ($policy === null) {
+            throw AppointmentBlock::unidentifiedOffer();
+        }
+        if (($policy['bookingLimit'] ?? 0) > 0) {
+            $now = time();
+            BookingLimit::check($entry['slot'], $entry['meta'], $policy, $confirmed, self::activeReservations($pending, $now), $now);
+        }
+    }
+
+    /**
+     * Selects unexpired requests that actually hold a place in the calendar and quota.
+     *
+     * @param array $pending Requests keyed by mail token.
+     * @param int $now Current timestamp.
+     * @return array Reservations with a slot and validated metadata.
+     */
+    private static function activeReservations(#[\SensitiveParameter] array $pending, int $now): array
+    {
+        return array_filter($pending, static fn($entry) => isset($entry['slot']) && self::isValidPendingEntry($entry, $now));
     }
 
     /**
@@ -261,7 +337,10 @@ final class TokenManager
 
             $pending = self::getOptionArray(self::PENDING_OPTION);
             $entry = $pending[$token] ?? null;
-            return self::isValidPendingEntry($entry) ? $entry : null;
+            if (!self::isValidPendingEntry($entry)) {
+                return null;
+            }
+            return $entry + ['slot' => $entry['requested_slot'] ?? ''];
         } catch (\Throwable $exception) {
             throw self::wrapException($exception);
         }
@@ -340,14 +419,7 @@ final class TokenManager
     public static function getPendingSlots(): array
     {
         try {
-            $slots = [];
-            $now = time();
-            foreach (self::getOptionArray(self::PENDING_OPTION) as $entry) {
-                if (self::isValidPendingEntry($entry, $now)) {
-                    $slots[] = (string) $entry['slot'];
-                }
-            }
-            return $slots;
+            return array_column(self::activeReservations(self::getOptionArray(self::PENDING_OPTION), time()), 'slot');
         } catch (\Throwable $exception) {
             throw self::wrapException($exception);
         }
@@ -527,7 +599,7 @@ final class TokenManager
             return [
                 'type'          => self::TOKEN_TYPE_PENDING,
                 'pending_token' => $pendingToken,
-                'slot'          => self::normalizeString($pendingEntry['slot'] ?? ''),
+                'slot'          => self::normalizeString($pendingEntry['slot'] ?? $pendingEntry['requested_slot'] ?? ''),
                 'expires'       => (int) $pendingEntry['expires'],
             ];
         } catch (\Throwable $exception) {
@@ -573,7 +645,7 @@ final class TokenManager
         $slot = self::normalizeString($entry['slot'] ?? '');
         $found = null;
         foreach ($pending as $token => $candidate) {
-            if (self::isValidPendingEntry($candidate, $now) && $candidate['slot'] === $slot) {
+            if (self::isValidPendingEntry($candidate, $now) && ($candidate['slot'] ?? null) === $slot) {
                 if ($found !== null) {
                     throw new AppointmentException('Conflicting reservations for this appointment must be resolved.');
                 }
@@ -668,7 +740,8 @@ final class TokenManager
     private static function isValidPendingEntry($entry, ?int $now = null): bool
     {
         return is_array($entry)
-            && self::normalizeString($entry['slot'] ?? '') !== ''
+            && (self::normalizeString($entry['slot'] ?? '') !== ''
+                || (isset($entry['guest_offer']) && self::normalizeString($entry['requested_slot'] ?? '') !== ''))
             && is_array($entry['meta'] ?? null)
             && !self::isExpired($entry, $now);
     }

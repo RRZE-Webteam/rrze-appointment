@@ -25,6 +25,16 @@
     "calendar",
     "booking"
   ],
+  "files": [
+    "rrze-appointment.php",
+    "assets/",
+    "bin/",
+    "build/",
+    "includes/",
+    "languages/",
+    "templates/",
+    "readme.txt"
+  ],
   "scripts": {
     "build": "wp-scripts build --webpack-copy-php && npm run build:email && npm run increment-version",
     "build:email": "maizzle build --config mail/maizzle.config.ts && node mail/verify-template.mjs",

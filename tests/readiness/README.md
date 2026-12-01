@@ -40,15 +40,19 @@ Duplizieren im echten Gutenberg-Editor. Beide starten aus dem leeren
 in dieser Installation die folgenden Phasen ausführen.
 
 ```sh
-python3 tests/readiness/run.py --root=/private/tmp/rrze-appointment-mixed-audit --phases=working_tree,build,booking_limit,booking_limit_editor
+python3 tests/readiness/run.py --root=/private/tmp/rrze-appointment-mixed-audit --phases=working_tree,build,booking_limit,booking_limit_editor,pattern_offers
 ```
 
-`booking_limit` erwartet bei zwei gleichzeitigen Anfragen auf verschiedene freie
-Slots genau eine Reservierung, einen Storno-Token und eine Mail. Der zweite
-Request muss das persönliche Limit als Grund nennen. `booking_limit_editor`
+`booking_limit` prüft zwei Gastanfragen für verschiedene freie Termine. Beide
+Anfragen liefern eine E-Mail und die Termine bleiben frei. Werden beide Links
+gleichzeitig bestätigt, entsteht genau eine Buchung. Nur der zweite bestätigte
+Zugriff erhält den Kontingenthinweis mit HTTP 409. `booking_limit_editor`
 setzt im Editor ein Maximum von zwei Terminen pro Monat, dupliziert das
 Angebot und prüft nach dem Neuladen die Einstellungen und beide Blockkennungen. Playwright verwendet sein Chromium
 oder mit `RRZE_AUDIT_BROWSER_CHANNEL=chrome` ein installiertes Chrome.
+`pattern_offers` prüft über die gerenderten Formulare und die zugestellten
+Bestätigungslinks, dass ein synchronisiertes Muster und eine abgelöste Kopie
+unabhängige Kontingente haben, auch bei vertauschter Reihenfolge.
 
 ## Historische Prüfungen
 

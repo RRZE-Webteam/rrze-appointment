@@ -5,6 +5,19 @@ use RRZE\Appointment\Storage\OptionDatabase;
 define('RRZE_APPOINTMENT_STORAGE_TEST_BOOTSTRAP_ONLY', true);
 require __DIR__ . '/booking-storage.php';
 
+/** Exposes the lifetime of the independent network session without opening a MySQL socket. */
+final class NetworkFixtureHandle extends mysqli
+{
+    public bool $closed = false;
+
+    /** Records when maintenance releases the dedicated session. */
+    public function close(): true
+    {
+        $this->closed = true;
+        return true;
+    }
+}
+
 /** Routes ordinary SELECTs to a stale replica and writes to the primary for the named site. */
 final class hyperdb
 {
@@ -13,7 +26,17 @@ final class hyperdb
     public BookingTestDatabase $primary;
     public BookingTestDatabase $secondPrimary;
     public BookingTestDatabase $replica;
-    public mysqli $dbh;
+    public BookingTestDatabase $inventory;
+    public ?mysqli $dbh;
+    public array $dbhs = [];
+    public array $db_connections = [];
+    public array $open_connections = [];
+    public bool $persistent = true;
+    public int $max_connections = 10;
+    /** @var array<int, BookingTestDatabase> Site writers used to put the regular pool under pressure. */
+    public array $extraSites = [];
+    /** @var list<mysqli> Connections evicted by the regular HyperDB request. */
+    public array $evicted = [];
     public string $last_error = '';
     public bool $writerUnavailable = false;
     public ?mysqli $disconnected = null;
@@ -24,10 +47,14 @@ final class hyperdb
     public function __construct()
     {
         $this->primary = new BookingTestDatabase();
+        $this->inventory = clone $this->primary;
+        $this->inventory->dbh = new NetworkFixtureHandle();
         $this->secondPrimary = new BookingTestDatabase();
         $this->secondPrimary->options = 'wp_2_options';
         $this->replica = new BookingTestDatabase();
         $this->dbh = $this->replica->dbh;
+        $this->dbhs = ['network' => $this->primary->dbh];
+        $this->open_connections = ['network'];
     }
 
     /** Applies wpdb's percent-sign protection to prepared SQL before query filters run. */
@@ -72,7 +99,19 @@ final class hyperdb
         if ($this->writerUnavailable) {
             return false;
         }
-        return str_contains($query, 'wp_2_options') ? $this->secondPrimary->dbh : $this->primary->dbh;
+        if ($table === $this->blogs) {
+            return $this->dbhs['network'] ??= $this->inventory->dbh;
+        }
+        if (preg_match('/^wp_(\d+)_options$/', $table, $site)) {
+            $id = (int) $site[1];
+            $session = $id === 2 ? $this->secondPrimary : $this->extraSites[$id];
+            $this->dbhs[$table] = $session->dbh;
+            if (!$this->persistent && count($this->dbhs) > $this->max_connections) {
+                $this->evicted[] = array_shift($this->dbhs);
+            }
+            return $session->dbh;
+        }
+        return $this->primary->dbh;
     }
 
     /**
@@ -83,10 +122,11 @@ final class hyperdb
      */
     public function sessionFor(mysqli $connection): BookingTestDatabase
     {
-        if ($connection === $this->disconnected) {
+        if ($connection === $this->disconnected || in_array($connection, $this->evicted, true)
+            || ($connection instanceof NetworkFixtureHandle && $connection->closed)) {
             throw new RuntimeException('Disconnected synthetic session.');
         }
-        foreach ([$this->primary, $this->secondPrimary, $this->replica] as $session) {
+        foreach ([$this->inventory, $this->primary, $this->secondPrimary, $this->replica, ...$this->extraSites] as $session) {
             if ($connection === $session->dbh) {
                 return $session;
             }
@@ -165,7 +205,7 @@ if ($scenario === 'affinity') {
     $wpdb->writerUnavailable = true;
     $result['failure'] = failure(static fn() => new OptionDatabase($wpdb, 'wp_options'));
     $result['replicaLocks'] = $wpdb->replica->locks;
-} elseif ($scenario === 'network-maintenance' || $scenario === 'network-schema-changed') {
+} elseif (str_starts_with($scenario, 'network-')) {
     $result = require __DIR__ . '/hyperdb-network.php';
 } else {
     throw new InvalidArgumentException('Unknown test scenario.');

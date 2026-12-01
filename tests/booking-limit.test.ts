@@ -1,10 +1,10 @@
-import { describe, expect, it } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 type Period = 'day' | 'week' | 'month';
 type Settings = {
 	shared?: boolean;
+	disableSso?: boolean;
 	bookingLimit?: number;
 	bookingLimitPeriod?: Period;
 	bookingMaxAdvance?: number;
@@ -14,12 +14,14 @@ type Step =
 			action: 'book' | 'subscribe';
 			slot: string;
 			email?: string;
+			ssoEmail?: string;
 			block?: 'other';
 			page?: 42 | 43;
 	  }
 	| {
 			action:
 				| 'confirm'
+				| 'preview'
 				| 'cancel'
 				| 'cancelPending'
 				| 'claim'
@@ -29,7 +31,7 @@ type Step =
 	  }
 	| { action: 'edit'; attributes: Record< string, unknown > }
 	| { action: 'clock'; now: string }
-	| { action: 'cleanup' };
+	| { action: 'cleanup' | 'expireRequests' };
 
 interface Result {
 	success: boolean;
@@ -56,7 +58,10 @@ function scenario( settings: Settings, ...steps: Step[] ): Result[] {
 			'php',
 			[ resolve( 'tests/fixtures/booking-limit.php' ) ],
 			{
-				input: JSON.stringify( { settings, steps } ),
+				input: JSON.stringify( {
+					settings: { disableSso: false, ...settings },
+					steps,
+				} ),
 				encoding: 'utf8',
 			}
 		)
@@ -100,7 +105,7 @@ describe( 'personal booking limit', () => {
 			book( monday ),
 			book( wednesday ),
 			book( friday ),
-			book( friday, 'alex@example.test' )
+			{ action: 'book', slot: friday, ssoEmail: 'alex@example.test' }
 		);
 
 		expect( first.success ).toBe( true );
@@ -222,14 +227,54 @@ describe( 'personal booking limit', () => {
 	);
 
 	it( 'shares guest and SSO bookings under the authenticated email after a block edit', () => {
-		const [ guest, , sso ] = scenario(
-			onePerWeek,
+		const [ guest, confirmed, , sso ] = scenario(
+			{ ...onePerWeek, disableSso: true },
 			book( monday ),
+			{ action: 'confirm', slot: monday },
 			{ action: 'edit', attributes: { disableSso: false } },
 			book( friday, 'ignored@example.test' )
 		);
-		expect( guest.success ).toBe( true );
+		expect( guest.pending ).toEqual( [] );
+		expect( confirmed.booked ).toEqual( [ monday ] );
 		expectQuotaRejection( sso );
+	} );
+
+	it( 'keeps the guest response and calendar identical until the mailbox owner confirms', () => {
+		const [ first, preview, confirmed, full, blocked, other ] = scenario(
+			{ ...onePerWeek, disableSso: true },
+			book( monday ),
+			{ action: 'preview', slot: monday },
+			{ action: 'confirm', slot: monday },
+			book( wednesday ),
+			{ action: 'confirm', slot: wednesday },
+			book( friday, 'other@example.test' )
+		);
+		for ( const response of [ first, full, other ] ) {
+			expect( response ).toMatchObject( {
+				success: true,
+				message: first.message,
+				pending: [],
+			} );
+		}
+		expect( preview.booked ).toEqual( [] );
+		expect( confirmed.booked ).toEqual( [ monday ] );
+		expectQuotaRejection( blocked );
+		expect( blocked.booked ).toEqual( [ monday ] );
+	} );
+
+	it( 'expires unanswered guest requests and their cancellation links without holding a slot', () => {
+		const [ request, , cleanup ] = scenario(
+			{ ...onePerWeek, disableSso: true },
+			book( monday ),
+			{ action: 'clock', now: '2026-12-20 09:31' },
+			{ action: 'expireRequests' }
+		);
+		expect( request ).toMatchObject( { pending: [], cancelTokens: 1 } );
+		expect( cleanup ).toMatchObject( {
+			pending: [],
+			booked: [],
+			cancelTokens: 0,
+		} );
 	} );
 
 	it( 'keeps the original quota after renaming an offer and isolates a second block on the same page', () => {

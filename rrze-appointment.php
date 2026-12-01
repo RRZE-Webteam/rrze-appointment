@@ -256,6 +256,7 @@ function loaded(): void
     main();
     Storage\NetworkMigration::register();
     Presentation\PrivateResponses::register();
+    add_filter('register_block_type_args', [Booking\AppointmentBlock::class, 'trackPatternSource'], 10, 2);
 
     add_action('init', __NAMESPACE__ . '\register_blocks');
     add_filter(

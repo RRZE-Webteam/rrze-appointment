@@ -207,7 +207,10 @@ In the appointment block, open **Booking rules** and set **Booking limit per per
 Use zero for unlimited bookings. A positive maximum applies to one offer and email
 address per calendar day, week (Monday through Sunday), or month in the site's time zone.
 The appointment date determines the period. Guest and SSO requests using the same
-address share the limit, including open reservations awaiting email confirmation.
+address share the limit. With a positive limit, a guest request sends a confirmation
+link valid for 30 minutes. The time stays available until the guest submits the
+confirmation form, when availability and the quota are checked together. SSO requests
+reserve a place immediately and count while awaiting confirmation.
 
 Cancelling or letting a reservation expire frees its place. Opening notifications count
 when the visitor claims the appointment. Copies of a block have separate limits, while

@@ -21,7 +21,7 @@ require __DIR__ . '/booking-limit-wordpress.php';
  *
  * @param array<string,mixed> $attributes Saved attributes for this offer.
  * @param array<string,mixed> $step Slot, submitted email and requested operation.
- * @return array{success:bool,message:string} Public result, including domain errors.
+ * @return array{success:bool,message:string,redirectUrl?:string} Public result, including domain errors.
  */
 function submitQuotaRequest(array $attributes, array $step): array {
     $_POST = [
@@ -36,7 +36,11 @@ function submitQuotaRequest(array $attributes, array $step): array {
             (new BookingRequestController())->handleRequest();
         }
     } catch (AjaxResult $result) {
-        return ['success' => $result->success, 'message' => $result->data['message'] ?? $result->data];
+        $outcome = ['success' => $result->success, 'message' => $result->data['message'] ?? $result->data];
+        if (isset($result->data['redirectUrl'])) {
+            $outcome['redirectUrl'] = $result->data['redirectUrl'];
+        }
+        return $outcome;
     }
     throw new LogicException('Booking controller returned without a JSON response.');
 }
@@ -49,11 +53,26 @@ function submitQuotaRequest(array $attributes, array $step): array {
  */
 function quotaToken(string $option, string $slot): string {
     foreach (BookingStorage::get($option) as $token => $entry) {
-        if ($entry['slot'] === $slot) {
+        if (($entry['slot'] ?? $entry['requested_slot'] ?? null) === $slot) {
             return $token;
         }
     }
     throw new LogicException("Missing fixture token for $slot.");
+}
+
+/**
+ * Finds the subscription selected by the controller when multiple offers share a slot.
+ *
+ * @param string $url Public status URL returned after subscribing.
+ * @return string Opening token corresponding to that registration.
+ */
+function openingTokenForStatusUrl(string $url): string {
+    foreach (BookingStorage::get(BookingOpeningNotifier::OPTION) as $token => $entry) {
+        if (BookingOpeningNotifier::registrationUrl($entry['status_token']) === $url) {
+            return $token;
+        }
+    }
+    throw new LogicException('No subscription matches the returned status URL.');
 }
 
 $scenario = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
@@ -71,7 +90,7 @@ foreach ($scenario['steps'] as $step) {
 $base = [
     'title' => 'Consultation', 'personName' => 'Host', 'personEmail' => 'host@example.test',
     'selectedDates' => array_values(array_unique($dates)), 'startTime' => '00:00',
-    'endTime' => '23:59', 'duration' => 30, 'disableSso' => true,
+    'endTime' => '23:59', 'duration' => 30, 'disableSso' => $scenario['settings']['disableSso'] ?? true,
 ] + $scenario['settings'];
 $blocks = [
     'original' => ['bookingLimitId' => '91864bb1-2b69-4f80-acd5-19699c33f940'] + $base,
@@ -100,13 +119,14 @@ $openingTokens = [];
 foreach ($scenario['steps'] as $step) {
     $block = $step['block'] ?? 'original';
     $slot = $step['slot'] ?? '';
+    $ssoEmail = $step['ssoEmail'] ?? 'lea@example.test';
     $outcome = ['success' => true, 'message' => ''];
     switch ($step['action']) {
         case 'book':
         case 'subscribe':
             $outcome = submitQuotaRequest($blocks[$block], $step);
             if ($step['action'] === 'subscribe' && $outcome['success']) {
-                $openingTokens[$slot] = quotaToken(BookingOpeningNotifier::OPTION, $slot);
+                $openingTokens[$block][$slot] = openingTokenForStatusUrl($outcome['redirectUrl']);
             }
             break;
         case 'edit':
@@ -116,11 +136,19 @@ foreach ($scenario['steps'] as $step) {
         case 'clock':
             $testNow = (new DateTimeImmutable($step['now'], wp_timezone()))->getTimestamp();
             break;
+        case 'preview':
         case 'confirm':
             $_GET = ['rrze_appt_confirm' => quotaToken(TokenManager::PENDING_OPTION, $slot)];
-            $_POST = ['rrze_appt_questions_nonce' => 'test-nonce'];
-            $_SERVER['REQUEST_METHOD'] = 'POST';
-            (new ConfirmationController(new PublicPageRenderer()))->handleConfirmation();
+            $_POST = ['rrze_appt_questions_nonce' => $step['nonce'] ?? 'test-nonce'];
+            $_SERVER['REQUEST_METHOD'] = $step['action'] === 'preview' ? 'GET' : 'POST';
+            try {
+                (new ConfirmationController(new PublicPageRenderer()))->handleConfirmation();
+            } catch (RuntimeException $error) {
+                $outcome = ['success' => false, 'message' => $error->getMessage()];
+            }
+            break;
+        case 'expireRequests':
+            TokenManager::cleanupPendingState();
             break;
         case 'cancel':
             $outcome['success'] = Bookings::cancel($slot);
@@ -130,7 +158,7 @@ foreach ($scenario['steps'] as $step) {
             break;
         case 'claim':
             try {
-                $result = BookingOpeningNotifier::claim($openingTokens[$slot]);
+                $result = BookingOpeningNotifier::claim($openingTokens[$block][$slot]);
                 $outcome = ['success' => !is_wp_error($result), 'message' => is_wp_error($result) ? $result->get_error_message() : ''];
             } catch (AppointmentException $error) {
                 $outcome = ['success' => false, 'message' => $error->getMessage()];
@@ -142,7 +170,8 @@ foreach ($scenario['steps'] as $step) {
             break;
         case 'legacyOpening':
             $entries = BookingStorage::get(BookingOpeningNotifier::OPTION);
-            unset($entries[$openingTokens[$slot]]['meta']['booking_origin']);
+            $openingToken = $openingTokens[$block][$slot];
+            unset($entries[$openingToken]['meta']['booking_origin'], $entries[$openingToken]['meta']['opening_selector']);
             BookingStorage::set(BookingOpeningNotifier::OPTION, $entries);
             break;
         case 'legacy':

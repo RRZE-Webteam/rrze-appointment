@@ -5,7 +5,7 @@ namespace RRZE\Appointment {
     final class Rights {
         /** Supplies the passive SSO session independently of the submitted email. */
         public static function get(): array {
-            return ['authenticated' => true, 'bookerEmail' => 'lea@example.test', 'bookerName' => 'Lea'];
+            return ['authenticated' => true, 'bookerEmail' => $GLOBALS['ssoEmail'] ?? 'lea@example.test', 'bookerName' => 'Lea'];
         }
     }
 }

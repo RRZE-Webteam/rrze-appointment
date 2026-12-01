@@ -629,6 +629,24 @@ describe( 'frontend list view', () => {
 		);
 	} );
 
+	it( 'keeps the requested slot available while a guest confirms their email', async () => {
+		renderAppointment();
+		slotButton( firstSlot ).click();
+		const message = 'Check your email to complete your booking.';
+		( global.fetch as jest.Mock ).mockResolvedValueOnce( {
+			json: async () => ( {
+				success: true,
+				data: { message, reserved: false },
+			} ),
+		} );
+		await submitDialog();
+		expect(
+			document.querySelector( '.rrze-appointment__overlay' )?.textContent
+		).toContain( message );
+		closeDialog();
+		expect( slotButton( firstSlot ) ).not.toBeNull();
+	} );
+
 	it( 'announces an empty list and provides a focus target after the final booking', async () => {
 		window.rrze_appointment!.bookedSlots = [ firstSlot, secondSlot ];
 		const form = renderAppointment();
@@ -697,7 +715,15 @@ describe( 'frontend list view', () => {
 		expect( dateGroups( form ) ).toHaveLength( 2 );
 	} );
 
-	it( 'restores a later-date booking after returning from SSO', async () => {
+	it( 'restores a later-date booking begun on a legacy page before SSO', async () => {
+		document.body.innerHTML = renderMarkup( { disableSso: false } );
+		const form = document.querySelector< HTMLFormElement >(
+			'form.rrze-appointment'
+		)!;
+		sessionStorage.setItem(
+			'rrze_appt_block',
+			form.dataset.legacyBlockId!
+		);
 		sessionStorage.setItem( 'rrze_appt_slot', laterSlot );
 		sessionStorage.setItem( 'rrze_appt_page', window.location.href );
 		global.fetch = jest
@@ -710,7 +736,7 @@ describe( 'frontend list view', () => {
 					data: { bookerName: 'Ada', bookerEmail: 'ada@example.org' },
 				} ),
 			} );
-		const form = renderAppointment( { disableSso: false } );
+		initializeAppointmentForms();
 		await flushRequests();
 		expect(
 			document.querySelector< HTMLInputElement >(
@@ -727,6 +753,26 @@ describe( 'frontend list view', () => {
 		expect( form.ownerDocument.activeElement ).toBe(
 			slotButton( laterSlot )
 		);
+	} );
+
+	it( 'leaves an ambiguous legacy SSO selection for the visitor to choose again', () => {
+		document.body.innerHTML = renderMarkup( { disableSso: false } ).repeat(
+			2
+		);
+		const [ pattern, copy ] = Array.from(
+			document.querySelectorAll< HTMLFormElement >(
+				'form.rrze-appointment'
+			)
+		);
+		copy.dataset.blockId = 'distinct-source';
+		sessionStorage.setItem( 'rrze_appt_slot', laterSlot );
+		sessionStorage.setItem(
+			'rrze_appt_block',
+			pattern.dataset.legacyBlockId!
+		);
+		initializeAppointmentForms();
+		expect( global.fetch ).not.toHaveBeenCalled();
+		expect( document.querySelector( '[role=dialog]' ) ).toBeNull();
 	} );
 
 	it( 'supports multiple list blocks alongside the default calendar with unique heading IDs', async () => {
