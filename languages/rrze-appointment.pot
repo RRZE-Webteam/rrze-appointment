@@ -2,7 +2,7 @@
 # This file is distributed under the GNU General Public License Version 3.
 msgid ""
 msgstr ""
-"Project-Id-Version: RRZE Appointment 2.5.0\n"
+"Project-Id-Version: RRZE Appointment 2.5.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/rrze-appointment\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2969,4 +2969,36 @@ msgstr ""
 
 #: includes/Admin/AccessSettings.php
 msgid "These roles apply to everyone on this website, including administrators, even when SSO is off."
+msgstr ""
+
+#: build/index.js
+msgid "Booking limit per person"
+msgstr ""
+
+#: build/index.js
+msgid "Enter 0 for unlimited bookings."
+msgstr ""
+
+#: build/index.js
+msgid "Booking limit period"
+msgstr ""
+
+#: build/index.js
+msgid "Calendar day"
+msgstr ""
+
+#: build/index.js
+msgid "Calendar week (Monday to Sunday)"
+msgstr ""
+
+#: build/index.js
+msgid "Calendar month"
+msgstr ""
+
+#: includes/Booking/BookingLimit.php
+msgid "You have reached the booking limit for this offer and period."
+msgstr ""
+
+#: includes/Booking/AppointmentBlock.php
+msgid "Please return to the appointment page and select your offer again."
 msgstr ""

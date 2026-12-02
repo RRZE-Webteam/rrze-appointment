@@ -50,6 +50,7 @@ const runBookingsScenario = (): BookingsResult => {
 		namespace {
 			defined('ABSPATH') || define( 'ABSPATH', __DIR__ );
 			require_once getcwd() . '/tests/fixtures/legacy-booking-storage.php';
+			require_once getcwd() . '/includes/Booking/BookingLimit.php';
 			define( 'MINUTE_IN_SECONDS', 60 );
 			$GLOBALS['options'] = [
 				'rrze_appointment_booked_slots' => [

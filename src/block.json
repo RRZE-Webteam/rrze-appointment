@@ -16,6 +16,18 @@
       "type": "string",
       "default": ""
     },
+    "bookingLimitId": {
+      "type": "string"
+    },
+    "bookingLimit": {
+      "type": "number",
+      "default": 0
+    },
+    "bookingLimitPeriod": {
+      "type": "string",
+      "default": "week",
+      "enum": ["day", "week", "month"]
+    },
     "selectedDates": {
       "type": "array",
       "default": []

@@ -115,6 +115,14 @@ final class BookingOpeningController
 
             wp_safe_redirect($result, 303);
             exit;
+        } catch (AppointmentException $exception) {
+            if ($exception->getCode() === 409) {
+                $entry = BookingOpeningNotifier::getClaimableSubscription($token);
+                $url = is_array($entry) ? ($entry['meta']['post_link'] ?? '') : '';
+                $this->renderer->renderError($exception->getMessage(), 409, $url);
+                return;
+            }
+            wp_die(esc_html($exception->getMessage()), '', ['response' => 500]);
         } catch (\Throwable $exception) {
             wp_die(esc_html(AppointmentException::fromThrowable($exception)->getMessage()), '', ['response' => 500]);
         }
@@ -273,7 +281,7 @@ final class BookingOpeningController
             'tpl_id' => $context['tpl_id'],
             'post_link' => $context['post_link'],
             'questions' => $context['questions'],
-        ];
+        ] + array_intersect_key($context, ['booking_origin' => true, 'opening_selector' => true]);
     }
 
     /**

@@ -14,6 +14,7 @@ defined('ABSPATH') || exit;
  */
 final class BookingStorage
 {
+    private const QUOTA_HISTORY = 'rrze_appointment_quota_history';
     public const STATE_OPTION = 'rrze_appointment_storage_state';
     public const MIXED_STATE_OPTION = MixedRecordStore::POLICY;
     public const OPTIONS = [
@@ -31,6 +32,8 @@ final class BookingStorage
     private ?BookingCipher $cipher = null;
     private ?array $state = null;
     private ?string $rawState = null;
+    private ?array $quotaHistory = null;
+    private ?string $rawQuotaHistory = null;
     private array $raw = [];
     private array $source = [];
     private array $data = [];
@@ -54,6 +57,7 @@ final class BookingStorage
     /** Rereads all formats while retaining the existing site's lock and connection. */
     private function readSnapshot(): void
     {
+        $this->quotaHistory = null;
         $this->rawState = $this->database->read(self::STATE_OPTION);
         $this->key = defined(EncryptionKey::CONFIGURATION_CONSTANT) || $this->rawState !== null
             ? EncryptionKey::fromConfiguration() : null;
@@ -99,16 +103,25 @@ final class BookingStorage
         self::site()->database->pruneExpiredLocks();
     }
 
-    /** Includes dormant installations with booking data, without populating option caches. */
-    public static function hasStoredData(): bool
+    /**
+     * Detects booking data in active and dormant installations without populating option caches.
+     *
+     * @param PrimaryConnection|null $primary Optional writer when a network inspection needs current rows.
+     * @return bool Whether a legacy store or an encrypted record or marker exists.
+     */
+    public static function hasStoredData(?PrimaryConnection $primary = null): bool
     {
         global $wpdb;
-        $names = [...self::OPTIONS, self::STATE_OPTION, self::MIXED_STATE_OPTION, MixedRecordStore::INDEX];
+        $names = [...self::OPTIONS, self::QUOTA_HISTORY, self::STATE_OPTION, self::MIXED_STATE_OPTION, MixedRecordStore::INDEX];
         $arguments = [$wpdb->options, ...$names, 'rrze!_appointment!_v2!_record!_%'];
-        $found = $wpdb->get_var($wpdb->prepare(
+        $sql = ($primary ?? $wpdb)->prepare(
             'SELECT option_name FROM %i WHERE option_name IN (' . implode(',', array_fill(0, count($names), '%s')) . ") OR option_name LIKE %s ESCAPE '!' LIMIT 1",
             ...$arguments
-        ));
+        );
+        if ($primary !== null) {
+            return $primary->value($sql) !== null;
+        }
+        $found = $wpdb->get_var($sql);
         if ($wpdb->last_error !== '') {
             throw new AppointmentException('Appointment site inventory could not be read.');
         }
@@ -139,6 +152,17 @@ final class BookingStorage
         return self::site()->data[$name];
     }
 
+    /** Reads expiry groups of pseudonymous daily counters under the same lock as bookings. */
+    public static function quotaHistory(): array
+    {
+        $site = self::site();
+        if ($site->quotaHistory === null) {
+            $site->rawQuotaHistory = $site->database->read(self::QUOTA_HISTORY);
+            $site->quotaHistory = $site->rawQuotaHistory === null ? [] : self::decodeLegacy($site->rawQuotaHistory);
+        }
+        return $site->quotaHistory;
+    }
+
     /** Persists an array change using its aggregate boundaries in mixed mode. */
     public static function set(#[\SensitiveParameter] string $name, #[\SensitiveParameter] array $data): void
     {
@@ -149,11 +173,12 @@ final class BookingStorage
      * Commits a business operation across both formats, including removals and durable jobs.
      *
      * @param array<string,array> $updates Complete replacement views for the affected logical options.
+     * @param array|null $quotaHistory Updated retention counters to commit with these removals.
      * @throws AppointmentException If validation, locking, encoding, read-set checks or commit fails.
      */
-    public static function setMany(#[\SensitiveParameter] array $updates): void
+    public static function setMany(#[\SensitiveParameter] array $updates, ?array $quotaHistory = null): void
     {
-        if (!$updates) {
+        if (!$updates && $quotaHistory === null) {
             return;
         }
         $site = self::site();
@@ -166,15 +191,23 @@ final class BookingStorage
                 self::validateArray($data);
             }
             $desired = array_replace($site->data, $updates);
-            if ($desired === $site->data) {
+            $historyWrite = [];
+            if ($quotaHistory !== null && $quotaHistory !== self::quotaHistory()) {
+                $historyWrite[self::QUOTA_HISTORY] = $quotaHistory ? serialize($quotaHistory) : null;
+            }
+            if ($desired === $site->data && !$historyWrite) {
                 return;
             }
             if ($site->key === null) {
-                $site->writeLegacy($updates);
+                $site->writeLegacy($updates, $historyWrite);
             } else {
                 $candidate = clone $site->mixed;
                 $source = $candidate->apply($site->source, $site->data, $desired);
-                $site->commit($candidate, $source);
+                $site->commit($candidate, $source, $historyWrite);
+            }
+            if ($historyWrite) {
+                $site->rawQuotaHistory = $historyWrite[self::QUOTA_HISTORY];
+                $site->quotaHistory = $quotaHistory;
             }
         } catch (\Throwable $exception) {
             $site->blocked = true;
@@ -184,7 +217,7 @@ final class BookingStorage
     }
 
     /** Preserves the unconfigured legacy installation, using InnoDB for multi-option mutations. */
-    private function writeLegacy(#[\SensitiveParameter] array $updates): void
+    private function writeLegacy(#[\SensitiveParameter] array $updates, array $historyWrite): void
     {
         $next = [];
         foreach ($updates as $name => $data) {
@@ -192,13 +225,17 @@ final class BookingStorage
                 $next[$name] = serialize($data);
             }
         }
-        if (count($updates) === 1) {
+        if (count($updates) === 1 && !$historyWrite) {
             $name = array_key_first($updates);
             if (!$this->database->replace($name, $this->raw[$name], $next[$name])) {
                 throw RecordProjection::conflict();
             }
         } else {
-            $this->database->replaceMany($this->raw, $next);
+            $previous = $this->raw;
+            if ($historyWrite) {
+                $previous[self::QUOTA_HISTORY] = $this->rawQuotaHistory;
+            }
+            $this->database->replaceMany($previous, $next + $historyWrite);
         }
         $this->raw = array_replace($this->raw, $next);
         $this->data = $this->source = array_replace($this->source, $updates);
@@ -208,12 +245,15 @@ final class BookingStorage
      * Stages source removal in the original format, respecting V1's signed write policy.
      * The request snapshot advances only after COMMIT has been acknowledged.
      */
-    private function commit(MixedRecordStore $candidate, #[\SensitiveParameter] array $source): void
+    private function commit(MixedRecordStore $candidate, #[\SensitiveParameter] array $source, array $historyWrite = []): void
     {
         $oldMixed = $this->mixed->rawValues();
         $newMixed = $candidate->rawValues();
         $readSet = $this->raw + [self::STATE_OPTION => $this->rawState] + $oldMixed;
-        $writes = [];
+        if ($historyWrite) {
+            $readSet[self::QUOTA_HISTORY] = $this->rawQuotaHistory;
+        }
+        $writes = $historyWrite;
         foreach (array_keys($newMixed + $oldMixed) as $name) {
             $readSet[$name] ??= null;
             $next = $newMixed[$name] ?? null;

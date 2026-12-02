@@ -104,6 +104,11 @@ export interface AppointmentAttributes {
 	showSlotsAsList: boolean;
 	color?: string;
 	style: string;
+	/** Persistent identity of this offer inside its owning document. */
+	bookingLimitId?: string;
+	/** Maximum per verified email and calendar period. Zero means unlimited. */
+	bookingLimit?: number;
+	bookingLimitPeriod?: 'week' | 'day' | 'month';
 }
 
 export interface TimeSlot {

@@ -34,6 +34,7 @@ final class ConfirmationController
         'person_name',
         'person_email',
         'booker_email',
+        'booking_origin',
         'booker_name',
         'booker_waitlist',
         'waitlist_notified_slots',
@@ -127,6 +128,10 @@ final class ConfirmationController
                     ? __('Your appointment is booked, but the confirmation emails could not be sent completely. Please contact the appointment organizer.', 'rrze-appointment')
                     : __('Your appointment is booked, but its notifications could not be prepared. Please contact the appointment organizer.', 'rrze-appointment');
                 $this->renderer->renderError($message, 500);
+                return;
+            }
+            if ($exception instanceof AppointmentException && $exception->getCode() === 409) {
+                $this->renderer->renderError($exception->getMessage(), 409, (string) ($pendingMeta['post_link'] ?? ''));
                 return;
             }
             wp_die(esc_html(AppointmentException::fromThrowable($exception)->getMessage()), '', ['response' => 500]);

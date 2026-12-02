@@ -27,6 +27,7 @@ export interface BookingResponse {
 		| {
 				message?: string;
 				redirectUrl?: string;
+				reserved?: boolean;
 		  };
 }
 

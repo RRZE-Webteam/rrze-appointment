@@ -47,7 +47,7 @@ final class BookingOpeningNotifier
             $entries = self::getEntries();
             $email = sanitize_email((string) ($meta['booker_email'] ?? ''));
 
-            $existingToken = self::findSubscriptionToken($entries, $slot, $email);
+            $existingToken = self::findSubscriptionToken($entries, $slot, $email, self::offerReference($meta));
             if ($existingToken !== null) {
                 return self::reuseSubscription($entries, $existingToken, $opensAt);
             }
@@ -59,14 +59,30 @@ final class BookingOpeningNotifier
     }
 
     /**
-     * Finds an existing subscription for the same slot and email address.
+     * Identifies an offer by its durable UUID or the source-bound selector of a block without an ID.
+     *
+     * @param array<string,mixed> $meta Stored or submitted subscription metadata.
+     * @return array|string Offer reference, or the page URL for callers using historical metadata.
+     */
+    private static function offerReference(#[\SensitiveParameter] array $meta): array|string
+    {
+        return $meta['booking_origin'] ?? $meta['opening_selector'] ?? ($meta['post_link'] ?? '');
+    }
+
+    /**
+     * Finds an existing subscription for the same offer, slot and email address.
      *
      * @param array<string, array<string, mixed>> $entries Stored subscriptions.
+     * @param string $slot Canonical local slot.
+     * @param string $email Validated subscriber email address.
+     * @param array|string $reference Trusted offer reference of the new subscription.
+     * @return string|null Existing opening token, or null for a new subscription.
      */
     private static function findSubscriptionToken(
         #[\SensitiveParameter] array $entries,
         #[\SensitiveParameter] string $slot,
-        #[\SensitiveParameter] string $email
+        #[\SensitiveParameter] string $email,
+        array|string $reference
     ): ?string {
         foreach ($entries as $token => $entry) {
             if (
@@ -74,6 +90,7 @@ final class BookingOpeningNotifier
                 && time() < (int) ($entry['closes_at'] ?? 0)
                 && hash_equals((string) ($entry['slot'] ?? ''), $slot)
                 && hash_equals((string) ($entry['meta']['booker_email'] ?? ''), $email)
+                && self::offerReference($entry['meta']) === $reference
             ) {
                 return (string) $token;
             }

@@ -3,7 +3,7 @@
 /*
 Plugin Name:        RRZE Appointment
 Plugin URI:         https://github.com/RRZE-Webteam/rrze-appointment
-Version:            2.5.0
+Version:            2.5.2
 Description:        Appointments the easy way.
 Author:             RRZE Webteam
 Author URI:         https://www.wp.rrze.fau.de/
@@ -256,6 +256,7 @@ function loaded(): void
     main();
     Storage\NetworkMigration::register();
     Presentation\PrivateResponses::register();
+    add_filter('register_block_type_args', [Booking\AppointmentBlock::class, 'trackPatternSource'], 10, 2);
 
     add_action('init', __NAMESPACE__ . '\register_blocks');
     add_filter(

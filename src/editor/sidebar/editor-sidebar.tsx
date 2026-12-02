@@ -26,6 +26,7 @@ interface EditorSidebarProps {
 	setAttributes: AppointmentEditorProps[ 'setAttributes' ];
 }
 
+/** Renders the contact, schedule and booking settings for this appointment block. */
 export function EditorSidebar( {
 	appointmentDateCount,
 	attributes,
@@ -273,6 +274,67 @@ export function EditorSidebar( {
 					}
 					__nextHasNoMarginBottom
 				/>
+				<TextControl
+					type="number"
+					label={ __(
+						'Booking limit per person',
+						'rrze-appointment'
+					) }
+					help={ __(
+						'Enter 0 for unlimited bookings.',
+						'rrze-appointment'
+					) }
+					value={ String( attributes.bookingLimit ?? 0 ) }
+					min="0"
+					step={ 1 }
+					onChange={ ( value ) => {
+						const limit = Number( value );
+						if ( Number.isSafeInteger( limit ) && limit >= 0 ) {
+							setAttributes( { bookingLimit: limit } );
+						}
+					} }
+					__next40pxDefaultSize
+					__nextHasNoMarginBottom
+				/>
+				{ ( attributes.bookingLimit ?? 0 ) > 0 && (
+					<SelectControl
+						label={ __(
+							'Booking limit period',
+							'rrze-appointment'
+						) }
+						value={ attributes.bookingLimitPeriod ?? 'week' }
+						options={ [
+							{
+								value: 'day',
+								label: __( 'Calendar day', 'rrze-appointment' ),
+							},
+							{
+								value: 'week',
+								label: __(
+									'Calendar week (Monday to Sunday)',
+									'rrze-appointment'
+								),
+							},
+							{
+								value: 'month',
+								label: __(
+									'Calendar month',
+									'rrze-appointment'
+								),
+							},
+						] }
+						onChange={ ( period ) => {
+							if (
+								period === 'day' ||
+								period === 'week' ||
+								period === 'month'
+							) {
+								setAttributes( { bookingLimitPeriod: period } );
+							}
+						} }
+						__nextHasNoMarginBottom
+					/>
+				) }
 			</PanelBody>
 
 			<PanelBody

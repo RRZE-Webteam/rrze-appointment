@@ -23,14 +23,15 @@ $postId = isset($block) && $block instanceof \WP_Block
 if ($postId <= 0) {
     $postId = (int) get_the_ID();
 }
-$blockFingerprint = AppointmentBlock::fingerprint($sourceAttributes);
+$attributeFingerprint = AppointmentBlock::fingerprint($sourceAttributes);
+$blockFingerprint = AppointmentBlock::renderedFingerprint($attributeFingerprint, $postId);
 $calendarPost = $postId > 0 ? get_post($postId) : null;
 $readOnly = $calendarPost instanceof \WP_Post && $calendarPost->post_status === 'private';
 $preview = is_preview() && current_user_can('edit_post', $postId);
 if ($calendarPost instanceof \WP_Post && ($readOnly || !$preview) && !AppointmentBlock::canViewCalendar($calendarPost)) {
     return;
 }
-$instanceId = wp_unique_prefixed_id('rrze_appt_month_' . $postId . '_' . $blockFingerprint . '_');
+$instanceId = wp_unique_prefixed_id('rrze_appt_month_' . $postId . '_' . $attributeFingerprint . '_');
 $requestedMonth = $_GET[$instanceId] ?? '';
 
 $loadError = false;
@@ -71,6 +72,7 @@ $locationIsUrl = preg_match('#^https?://#i', $location) === 1;
     action=""
     data-post-id="<?php echo esc_attr((string) $postId); ?>"
     data-block-id="<?php echo esc_attr($blockFingerprint); ?>"
+    data-legacy-block-id="<?php echo esc_attr($attributeFingerprint); ?>"
     data-booking-cutoff="<?php echo esc_attr((string) $bookingCutoff); ?>"
     data-booking-max-advance="<?php echo esc_attr((string) $bookingMaxAdvance); ?>"
     data-disable-sso="<?php echo $disableSso ? '1' : '0'; ?>"

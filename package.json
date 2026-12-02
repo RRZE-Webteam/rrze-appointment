@@ -1,6 +1,6 @@
 {
   "name": "rrze-appointment",
-  "version": "2.5.0",
+  "version": "2.5.2",
   "description": "Plugin for creating and maintaining appointments. Usable as a block.",
   "author": {
     "name": "RRZE Webteam",
@@ -24,6 +24,16 @@
     "appointments",
     "calendar",
     "booking"
+  ],
+  "files": [
+    "rrze-appointment.php",
+    "assets/",
+    "bin/",
+    "build/",
+    "includes/",
+    "languages/",
+    "templates/",
+    "readme.txt"
   ],
   "scripts": {
     "build": "wp-scripts build --webpack-copy-php && npm run build:email && npm run increment-version",

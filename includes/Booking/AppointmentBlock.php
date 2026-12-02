@@ -2,6 +2,7 @@
 
 namespace RRZE\Appointment\Booking;
 
+use RRZE\Appointment\AppointmentException;
 use RRZE\Appointment\Mail\MailTemplatePost;
 
 defined('ABSPATH') || exit;
@@ -19,6 +20,54 @@ final class AppointmentBlock
     private const FINGERPRINT_PATTERN = '/^[a-f0-9]{64}$/';
     private const SLOT_PATTERN = '/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})-\d{2}:\d{2}$/';
     private const QUESTION_DATA_USE_MAX_LENGTH = 1000;
+
+    /** Owning wp_block while WordPress is rendering a synced pattern. */
+    private static int $patternPostId = 0;
+
+    /**
+     * Tracks document boundaries while WordPress renders a synced pattern or a queried post's content.
+     * WordPress 6.8 renders the pattern with a new do_blocks() call, dropping ancestor context.
+     *
+     * @param array $args Block type registration arguments.
+     * @param string $name Registered block type name.
+     * @return array Registration arguments with the original pattern renderer wrapped.
+     */
+    public static function trackPatternSource(array $args, string $name): array
+    {
+        if (!in_array($name, ['core/block', 'core/post-content'], true) || !is_callable($args['render_callback'] ?? null)) {
+            return $args;
+        }
+        $render = $args['render_callback'];
+        /**
+         * Renders this document and restores the enclosing pattern even if a nested render fails.
+         *
+         * @param array $attributes Current block attributes.
+         * @param mixed ...$arguments Content and, when rendering a block instance, the WP_Block object.
+         * @return string HTML returned by the registered renderer.
+         */
+        $args['render_callback'] = static function (array $attributes, ...$arguments) use ($render, $name) {
+            $parent = self::$patternPostId;
+            self::$patternPostId = $name === 'core/block' ? (int) ($attributes['ref'] ?? 0) : 0;
+            try {
+                return $render($attributes, ...$arguments);
+            } finally {
+                self::$patternPostId = $parent;
+            }
+        };
+        return $args;
+    }
+
+    /**
+     * Signs the active offer's owner and existing attribute fingerprint for use in public requests.
+     *
+     * @param string $attributeFingerprint Original fingerprint also used for calendar anchors.
+     * @param int $pageId Page containing the rendered offer.
+     * @return string Source-bound HMAC of the rendered offer.
+     */
+    public static function renderedFingerprint(string $attributeFingerprint, int $pageId): string
+    {
+        return self::sourceFingerprint($attributeFingerprint, self::$patternPostId ?: $pageId);
+    }
 
     /**
      * Returns the valid additional questions stored on a block.
@@ -59,16 +108,31 @@ final class AppointmentBlock
      * whose attributes are loaded again from the published post.
      *
      * @param array<string, mixed> $attributes Block attributes to fingerprint.
+     * @param int|null $sourceId Owning post ID, omitted for legacy attribute-only references.
+     * @return string HMAC for the selected offer.
      */
-    public static function fingerprint(array $attributes): string
+    public static function fingerprint(array $attributes, ?int $sourceId = null): string
     {
         $normalized = self::sortAssociativeArraysRecursively($attributes);
 
-        return hash_hmac(
+        $fingerprint = hash_hmac(
             'sha256',
             (string) wp_json_encode($normalized),
             wp_salt('nonce')
         );
+        return $sourceId === null ? $fingerprint : self::sourceFingerprint($fingerprint, $sourceId);
+    }
+
+    /**
+     * Binds the attributes to their owning page or pattern independently of their display order.
+     *
+     * @param string $fingerprint Attribute-only HMAC.
+     * @param int $sourceId Post ID of the owning document.
+     * @return string HMAC accepted only for an offer from this source.
+     */
+    private static function sourceFingerprint(string $fingerprint, int $sourceId): string
+    {
+        return hash_hmac('sha256', "rrze-appointment-offer\0" . $sourceId . "\0" . $fingerprint, wp_salt('nonce'));
     }
 
     /**
@@ -120,7 +184,7 @@ final class AppointmentBlock
             );
         }
 
-        $matches = self::matchingAttributes($post, $fingerprint);
+        $matches = self::offers($post, $fingerprint);
         if (empty($matches)) {
             return new \WP_Error(
                 'rrze_appointment_block_not_found',
@@ -129,16 +193,20 @@ final class AppointmentBlock
         }
 
         $date = substr($slot, 0, 10);
-        foreach ($matches as $attributes) {
+        foreach ($matches as [$sourceId, $attributes, $offerFingerprint]) {
             if (!preg_match(self::SLOT_PATTERN, $slot) || !isset(SlotGenerator::timestamps($attributes, $date, $date)[$slot])) {
                 continue;
             }
 
             $context = self::validateContext($post, $attributes, $slot, $allowNotOpen);
             if (!is_wp_error($context)) {
-                return $context;
+                $origin = self::origin($sourceId, $attributes);
+                if ($origin !== null) {
+                    $context['booking_origin'] = $origin;
+                } else {
+                    $context['opening_selector'] = ['post' => $sourceId, 'fingerprint' => $offerFingerprint];
+                }
             }
-
             return $context;
         }
 
@@ -158,16 +226,124 @@ final class AppointmentBlock
      */
     public static function matchingAttributes(\WP_Post $post, string $fingerprint): array
     {
-        $matches = [];
-        $visitedReusableBlocks = [];
-        self::collectMatchingBlocks(
-            parse_blocks($post->post_content),
-            $fingerprint,
-            $matches,
-            $visitedReusableBlocks
-        );
+        return array_column(self::offers($post, $fingerprint), 1);
+    }
 
-        return array_map([self::class, 'prepareAttributes'], $matches);
+    /**
+     * Lists published offers with their owning document, optionally matching a frontend selector.
+     *
+     * @return list<array{int,array<string,mixed>,?string}> Source post, prepared attributes and source-bound fingerprint when matching a selector.
+     */
+    private static function offers(\WP_Post $post, ?string $fingerprint = null): array
+    {
+        $matches = [];
+        $visited = [$post->ID => true];
+        self::collectMatchingBlocks(parse_blocks($post->post_content), $fingerprint, $matches, $visited, $post->ID);
+        // A cached attribute-only selector can match both a pattern and its detached copy.
+        if ($fingerprint !== null && count(array_unique(array_column($matches, 2))) > 1) {
+            return [];
+        }
+        return $matches;
+    }
+
+    /**
+     * Identifies a block independently of mutable settings. Old unlimited blocks need no identifier.
+     *
+     * @return array{post:int,id:string}|null Canonical owning document and saved block UUID.
+     */
+    private static function origin(int $post, array $attributes): ?array
+    {
+        $id = $attributes['bookingLimitId'] ?? '';
+        if (is_string($id) && preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/Di', $id)) {
+            return ['post' => $post, 'id' => strtolower($id)];
+        }
+        if (($attributes['bookingLimit'] ?? 0) > 0) {
+            throw self::unidentifiedOffer();
+        }
+        return null;
+    }
+
+    /**
+     * Loads the current rule from the owning published document, including synchronized patterns.
+     *
+     * @param array{post:int,id:string} $origin Trusted origin stored with a booking or subscription.
+     * @return array<string,mixed>|null Published attributes, or null if the offer was removed.
+     */
+    public static function currentLimit(array $origin): ?array
+    {
+        $post = get_post($origin['post']);
+        if (!$post instanceof \WP_Post || $post->post_status !== 'publish') {
+            return null;
+        }
+        foreach (self::offers($post) as [$source, $attributes]) {
+            if ($source === $post->ID && strtolower((string) ($attributes['bookingLimitId'] ?? '')) === $origin['id']) {
+                return $attributes;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolves the selected offer for an opening subscription without a saved block UUID.
+     *
+     * @param array<string,mixed> $meta Stored subscription metadata.
+     * @param string $slot Canonical local slot to claim.
+     * @return array{post:int,id:string}|null Current origin, or null for an unlimited offer without an ID.
+     * @throws AppointmentException When the stored selector no longer identifies a published offer.
+     */
+    public static function openingOrigin(#[\SensitiveParameter] array $meta, string $slot): ?array
+    {
+        if (!isset($meta['opening_selector'])) {
+            return self::legacyOpeningOrigin($meta['post_link'] ?? '', $slot);
+        }
+
+        $selector = $meta['opening_selector'];
+        $context = self::resolvePublished($selector['post'], $selector['fingerprint'], $slot);
+        if (is_wp_error($context)) {
+            throw self::unidentifiedOffer();
+        }
+        return $context['booking_origin'] ?? null;
+    }
+
+    /**
+     * Attributes a historical opening link only when its saved page and slot identify one offer.
+     * Ambiguous links involving a limited offer send the visitor back through the normal booking form.
+     *
+     * @param string $url Appointment page URL saved by earlier plugin versions.
+     * @param string $slot Local slot saved with the subscription.
+     * @return array{post:int,id:string}|null Identified offer or null when no limit applies.
+     * @throws AppointmentException When a published page or applicable offer cannot be identified safely.
+     */
+    public static function legacyOpeningOrigin(string $url, string $slot): ?array
+    {
+        $postId = $url === '' ? 0 : url_to_postid($url);
+        $post = $postId ? get_post($postId) : null;
+        if (!$post instanceof \WP_Post || $post->post_status !== 'publish') {
+            throw self::unidentifiedOffer();
+        }
+        $date = substr($slot, 0, 10);
+        $origins = [];
+        $limited = false;
+        $pageHasLimit = false;
+        foreach (self::offers($post) as [$source, $attributes]) {
+            $pageHasLimit = $pageHasLimit || ($attributes['bookingLimit'] ?? 0) > 0;
+            if (isset(SlotGenerator::timestamps($attributes, $date, $date)[$slot])) {
+                $origins[] = self::origin($source, $attributes);
+                $limited = $limited || ($attributes['bookingLimit'] ?? 0) > 0;
+            }
+        }
+        if ((count($origins) > 1 && $limited) || (!$origins && $pageHasLimit)) {
+            throw self::unidentifiedOffer();
+        }
+        return count($origins) === 1 ? $origins[0] : null;
+    }
+
+    /** Provides a safe recovery message for an unavailable or ambiguous offer. */
+    public static function unidentifiedOffer(): AppointmentException
+    {
+        return new AppointmentException(
+            __('Please return to the appointment page and select your offer again.', 'rrze-appointment'), 409
+        );
     }
 
     /**
@@ -255,15 +431,17 @@ final class AppointmentBlock
      * Collects appointment blocks matching a fingerprint, including reusable blocks.
      *
      * @param array<int, mixed>                $blocks                Parsed blocks to inspect.
-     * @param string                           $fingerprint           Expected block fingerprint.
-     * @param array<int, array<string, mixed>> $matches               Matching attributes, by reference.
+     * @param string|null                      $fingerprint           Expected block fingerprint.
+     * @param list<array{int,array<string,mixed>,?string}> $matches   Matched source, attributes and canonical selector, by reference.
      * @param array<int, bool>                 $visitedReusableBlocks Reusable block IDs, by reference.
+     * @param int                              $sourceId              Document owning these blocks.
      */
     private static function collectMatchingBlocks(
         array $blocks,
-        string $fingerprint,
+        ?string $fingerprint,
         array &$matches,
-        array &$visitedReusableBlocks
+        array &$visitedReusableBlocks,
+        int $sourceId
     ): void {
         foreach ($blocks as $block) {
             if (!is_array($block)) {
@@ -273,11 +451,16 @@ final class AppointmentBlock
             $blockName = (string) ($block['blockName'] ?? '');
             $attributes = is_array($block['attrs'] ?? null) ? $block['attrs'] : [];
 
-            if (
-                $blockName === self::BLOCK_NAME
-                && hash_equals($fingerprint, self::fingerprint($attributes))
-            ) {
-                $matches[] = $attributes;
+            if ($blockName === self::BLOCK_NAME) {
+                $sourceFingerprint = null;
+                if ($fingerprint !== null) {
+                    $legacyFingerprint = self::fingerprint($attributes);
+                    $sourceFingerprint = self::sourceFingerprint($legacyFingerprint, $sourceId);
+                }
+                if ($fingerprint === null || hash_equals($sourceFingerprint, $fingerprint)
+                    || hash_equals($legacyFingerprint, $fingerprint)) {
+                    $matches[] = [$sourceId, self::prepareAttributes($attributes), $sourceFingerprint];
+                }
             }
 
             if ($blockName === 'core/block') {
@@ -295,7 +478,8 @@ final class AppointmentBlock
                             parse_blocks($reusableBlock->post_content),
                             $fingerprint,
                             $matches,
-                            $visitedReusableBlocks
+                            $visitedReusableBlocks,
+                            $reusableBlockId
                         );
                     }
                 }
@@ -306,7 +490,8 @@ final class AppointmentBlock
                     $block['innerBlocks'],
                     $fingerprint,
                     $matches,
-                    $visitedReusableBlocks
+                    $visitedReusableBlocks,
+                    $sourceId
                 );
             }
         }

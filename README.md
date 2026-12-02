@@ -201,6 +201,23 @@ site isolation, and late frontend responses. Public booking, mail, cron and encr
 independent authorization paths. Build without a version bump using
 `./node_modules/.bin/wp-scripts build --webpack-copy-php` followed by `npm run build:email`.
 
+### Personal booking limit
+
+In the appointment block, open **Booking rules** and set **Booking limit per person**.
+Use zero for unlimited bookings. A positive maximum applies to one offer and email
+address per calendar day, week (Monday through Sunday), or month in the site's time zone.
+The appointment date determines the period. Guest and SSO requests using the same
+address share the limit. With a positive limit, a guest request sends a confirmation
+link valid for 30 minutes. The time stays available until the guest submits the
+confirmation form, when availability and the quota are checked together. SSO requests
+reserve a place immediately and count while awaiting confirmation.
+
+Cancelling or letting a reservation expire frees its place. Opening notifications count
+when the visitor claims the appointment. Copies of a block have separate limits, while
+pages embedding the same synced pattern share its limit. Previously saved bookings
+without an offer identity are excluded. If retention deletes an attended booking while
+its limit still applies, a keyed daily count survives until the end of that period.
+
 ### Email addresses for bookings without SSO
 
 Guest bookings and booking-opening notifications validate the submitted email

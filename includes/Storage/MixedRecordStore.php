@@ -354,7 +354,10 @@ final class MixedRecordStore
             if ($prior['type'] === 'pending') {
                 $entry = RecordProjection::entry($prior);
                 if (($entry['expires'] ?? 0) > time()) {
-                    $confirmations[$entry['slot']] = $id;
+                    $slot = $entry['slot'] ?? $entry['requested_slot'] ?? null;
+                    if (is_string($slot)) {
+                        $confirmations[$slot] = $id;
+                    }
                 }
             }
             unset($this->rawRecords[self::name($prior['type'], $id)], $this->records[$id], $this->owners[$owner]);

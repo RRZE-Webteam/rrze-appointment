@@ -60,6 +60,7 @@ export interface PreviewCalendarProps {
 }
 
 export interface AppointmentEditorProps {
+	clientId: string;
 	attributes: AppointmentAttributes;
 	setAttributes: ( attributes: Partial< AppointmentAttributes > ) => void;
 }

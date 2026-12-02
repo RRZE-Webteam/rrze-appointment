@@ -52,18 +52,22 @@ final class BookingRequestController
             }
 
             $meta = $this->buildPendingMeta($request, $context, $bookerEmail, $bookerName);
-            $confirmToken = TokenManager::createPending($request['slot'], $meta);
+            $guestOffer = !empty($context['disable_sso'])
+                ? ['post' => $request['postId'], 'fingerprint' => $request['blockFingerprint']] : null;
+            $issued = TokenManager::issueRequest($request['slot'], $meta, $guestOffer);
             $this->sendConfirmationRequest(
-                $confirmToken,
+                $issued['token'],
                 $datePart,
                 $startTime,
                 $endTime,
                 $meta
             );
 
-            $response = [
-                'message' => __('Please confirm your appointment by email.', 'rrze-appointment'),
-            ];
+            $message = __('Please confirm your appointment by email.', 'rrze-appointment');
+            if (!$issued['reserved']) {
+                $message .= ' ' . __('The appointment is not reserved until you complete the booking.', 'rrze-appointment');
+            }
+            $response = ['message' => $message, 'reserved' => $issued['reserved']];
         } catch (AppointmentException $exception) {
             wp_send_json_error($exception->getMessage(), in_array($exception->getCode(), [429, 500, 502], true) ? $exception->getCode() : 200);
         } catch (\Throwable $exception) {
@@ -217,7 +221,7 @@ final class BookingRequestController
             'tpl_id' => $context['tpl_id'],
             'post_link' => $context['post_link'],
             'questions' => $context['questions'],
-        ];
+        ] + array_intersect_key($context, ['booking_origin' => true]);
     }
 
     /**

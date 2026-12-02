@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -29,6 +30,7 @@ PHASES = ('build', 'seed', 'upgrade', 'cron_race', 'concurrency', 'faults', 'rec
 
 
 MIXED_PHASES = ('build', 'seed', 'mixed_workflows', 'mixed_jobs', 'mixed_compat', 'mixed_atomic', 'mixed_cli')
+FEATURE_PHASES = ('booking_limit', 'booking_limit_editor', 'pattern_offers')
 PHASES += tuple(phase for phase in ('working_tree', *MIXED_PHASES) if phase not in PHASES)
 
 
@@ -185,6 +187,74 @@ class Audit:
         from mixed_workflows import run_workflows
         run_workflows(self)
 
+    def booking_limit(self):
+        """Submit different free slots concurrently for the last place in one visitor's quota."""
+        for encrypted in (False, True):
+            self.check_booking_limit_race(encrypted)
+
+    def check_booking_limit_race(self, encrypted):
+        """Confirm two emailed guest requests concurrently against the last place in a quota."""
+        from mixed_workflows import accepted, booking, form
+        self.restore(name='setup', encrypted=encrypted)
+        context = self.fixture('booking-limit-block')
+        mail_dir = self.root / 'mail'
+        before = set(mail_dir.glob('*.eml'))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+            requests = list(workers.map(
+                lambda slot: booking(self, context, slot, 'parallel-quota@example.test'), context['slots']))
+        delivered = set(mail_dir.glob('*.eml')) - before
+        links = []
+        for path in delivered:
+            message = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+            plain = message.get_body(preferencelist=('plain',)).get_content()
+            token = re.search(r'[?&]rrze_appt_confirm=([a-fA-F0-9-]+)', plain)
+            if token:
+                links.append(self.config['nat_url'] + '?rrze_appt_confirm=' + token.group(1))
+        mode = 'encrypted' if encrypted else 'legacy'
+        pages = [self.http(link) for link in links]
+        empty = self.fixture('logical-slots') == {'booked': [], 'pending': []}
+        self.check('guest-emails-leave-both-slots-free-' + mode,
+                   all(accepted(reply) and json.loads(reply['body'])['data'].get('reserved') is False
+                       for reply in requests) and len(set(links)) == len(delivered) == 2 and empty,
+                   messages=len(delivered), slots_free=empty)
+        if len(set(links)) != 2:
+            return
+
+        start = threading.Barrier(2, timeout=10)
+
+        def confirm(pair):
+            """Submit the two real confirmation forms simultaneously."""
+            link, page = pair
+            data = form(page, 'rrze_appt_questions_nonce')
+            start.wait()
+            return self.http(link, data)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+            replies = list(workers.map(confirm, zip(links, pages)))
+        states = self.fixture('logical-slots')
+        statuses = sorted(reply['status'] for reply in replies)
+        quota_error = any(reply['status'] == 409 and re.search(r'booking limit|buchungslimit', reply['body'], re.I)
+                          for reply in replies)
+        self.check('one-person-one-confirmation-across-two-free-slots-' + mode,
+                   statuses == [200, 409] and quota_error and len(states['booked']) == 1
+                   and states['booked'][0] in context['slots'].values() and not states['pending'],
+                   statuses=statuses, confirmed=len(states['booked']), reserved=len(states['pending']))
+
+    def pattern_offers(self):
+        """Book the rendered synced pattern and its detached copy from the installed package."""
+        from pattern_offers import run_pattern_offers
+        run_pattern_offers(self)
+
+    def booking_limit_editor(self):
+        """Duplicate a published offer in Gutenberg and verify both identities after reloading."""
+        self.restore(name='setup')
+        post = self.fixture('booking-limit-block')['post_id']
+        script = self.repo / 'tests/readiness/booking-limit-editor.mjs'
+        result = json.loads(self.command(['node', str(script), str(self.root), str(post)]))
+        self.check('editor-saves-personal-maximum-and-period', result.pop('settingsPersisted'))
+        self.check('duplicated-offer-has-its-own-persistent-quota',
+                   result['distinct'] and result['originalPreserved'] and result['copyPersisted'], **result)
+
     def mixed_jobs(self):
         """Verify native WordPress-Cron loss/recovery against stored record jobs."""
         self.restore()
@@ -272,23 +342,27 @@ class Audit:
         package = json.loads((candidate / 'package.json').read_text())
         version = package['version']
         if 'files' in package:
-            # Stage exactly the release packer's entries, including hidden access rules.
+            # The packer copies source mtimes into the ZIP. Fix those in the disposable
+            # snapshot so repeat_build can compare the actual distributed archives.
+            snapshot_time = (candidate / 'package.json').stat().st_mtime
+            for path in candidate.rglob('*'):
+                if not path.is_symlink() and path.is_file():
+                    os.utime(path, (snapshot_time, snapshot_time))
+            # Exercise the distributed ZIP byte for byte, including hidden access rules.
             log += '\n' + self.command(['npm', 'run', 'plugin-zip'], cwd=candidate)
-            with zipfile.ZipFile(candidate / (package['name'] + '.zip')) as release:
-                paths = [candidate / Path(entry.filename).relative_to(package['name'])
-                         for entry in release.infolist() if not entry.is_dir()]
+            shutil.copyfile(candidate / (package['name'] + '.zip'), self.root / 'candidate.zip')
         else:
             # Historical V1 candidates predate the release manifest.
             paths = [path for path in candidate.rglob('*') if path.is_file()
                      and not {'node_modules', 'tests'}.intersection(path.relative_to(candidate).parts)]
+            with zipfile.ZipFile(self.root / 'candidate.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+                for path in sorted(paths):
+                    relative = path.relative_to(candidate)
+                    entry = zipfile.ZipInfo('rrze-appointment/' + relative.as_posix(), (2026, 10, 23, 0, 0, 0))
+                    entry.compress_type = zipfile.ZIP_DEFLATED
+                    entry.external_attr = 0o644 << 16
+                    archive.writestr(entry, path.read_bytes())
         (self.root / 'build.log').write_text(log)
-        with zipfile.ZipFile(self.root / 'candidate.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(paths):
-                relative = path.relative_to(candidate)
-                entry = zipfile.ZipInfo('rrze-appointment/' + relative.as_posix(), (2026, 10, 23, 0, 0, 0))
-                entry.compress_type = zipfile.ZIP_DEFLATED
-                entry.external_attr = 0o644 << 16
-                archive.writestr(entry, path.read_bytes())
         self.check('candidate-build-without-version-bump', version == source_version, version=version,
                    sha256=hashlib.sha256((self.root / 'candidate.zip').read_bytes()).hexdigest())
 
@@ -828,7 +902,7 @@ class Audit:
 
     def run(self, phases, keep_server=False):
         """Execute independent checks and persist unexpected harness errors separately."""
-        if any(phase not in (*PHASES, 'preview', 'baseline_preview', 'invalidate_session', 'shutdown') for phase in phases):
+        if any(phase not in (*PHASES, *FEATURE_PHASES, 'preview', 'baseline_preview', 'invalidate_session', 'shutdown') for phase in phases):
             raise RuntimeError('Unknown phase. Use only the documented audit phases.')
         try:
             for phase in phases:
@@ -858,5 +932,5 @@ if __name__ == '__main__':
                 MIXED_PHASES if (audit.root / 'candidate/includes/Storage/MixedRecordStore.php').is_file()
                 else tuple(phase for phase in PHASES if phase not in (*MIXED_PHASES[2:], 'working_tree')))
     audit.run(selected, arguments.keep_server)
-    if any(phase in PHASES for phase in selected):
+    if any(phase in (*PHASES, *FEATURE_PHASES) for phase in selected):
         sys.exit(1 if any(row['status'] == 'fail' for row in audit.results['checks']) else 0)

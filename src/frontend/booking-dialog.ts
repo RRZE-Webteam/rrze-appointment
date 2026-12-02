@@ -424,7 +424,10 @@ export function openBookingDialog( {
 						window.location.assign( responseData.redirectUrl );
 						return;
 					}
-					if ( ! isOpeningNotification ) {
+					if (
+						! isOpeningNotification &&
+						responseData?.reserved !== false
+					) {
 						onBookingSucceeded( slotValue );
 					}
 					isSubmitting = false;
@@ -433,7 +436,9 @@ export function openBookingDialog( {
 						isOpeningNotification
 							? i18n.notifySuccess ||
 									'We will email you when this appointment opens for booking.'
-							: i18n.booked ||
+							: ( responseData?.reserved === false &&
+									responseData.message ) ||
+									i18n.booked ||
 									'Check your inbox to confirm the appointment. We sent a confirmation link to your email address.',
 						'success'
 					);
