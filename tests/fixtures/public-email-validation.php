@@ -56,7 +56,8 @@ namespace RRZE\Appointment\Notification {
 namespace RRZE\Appointment\Mail {
     class MailTemplate { public const STATUS_WARNING = 'warning'; }
     class MailTemplatePost {
-        public static function getDefault($type): array {
+        /** Returns the synthetic pending mail prepared for delivery. */
+        public static function getForDelivery(int $templateId, string $type): array {
             return ['subject' => '[title]', 'body' => '[confirmation_link]', 'body_html' => '<p>[confirmation_link]</p>'];
         }
     }

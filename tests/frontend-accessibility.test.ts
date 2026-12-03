@@ -40,6 +40,8 @@ function renderAppointment(
 			bookingAdvanceDays:
 				'These appointments can only be booked %d days in advance.',
 			chooseDate: 'Choose an appointment date',
+			confirmationDeadline:
+				'You have 30 minutes from the time of your request to confirm.',
 			nextMonth: 'Next month',
 			noSlotsAvailable: 'No time slots available.',
 			notifyButton: 'Notify me',
@@ -323,6 +325,67 @@ describe( 'frontend calendar accessibility', () => {
 		expect(
 			form.querySelector( '.rrze-appointment__slot-button' )
 		).not.toBeNull();
+	} );
+
+	it( 'explains the email step before submission and focuses its instructions after a request', async () => {
+		const form = renderAppointment();
+		form.querySelector< HTMLButtonElement >(
+			'.rrze-appointment__slot-button'
+		)!.click();
+		const dialog =
+			document.querySelector< HTMLElement >( '[role="dialog"]' )!;
+		const dialogForm = dialog.querySelector( 'form' )!;
+		const guidance = dialogForm.querySelector(
+			'.rrze-appointment__overlay-guidance'
+		)!;
+		expect( guidance.textContent ).toContain(
+			'How to confirm your appointment'
+		);
+		expect( guidance.textContent ).toContain(
+			'select “Confirm appointment” on the next page'
+		);
+		expect( dialog.getAttribute( 'aria-describedby' ) ).toContain(
+			guidance.id
+		);
+
+		dialogForm.querySelector< HTMLInputElement >( '[type="text"]' )!.value =
+			'Ada Lovelace';
+		const email = 'ada+$&@example.org';
+		dialogForm.querySelector< HTMLInputElement >(
+			'[type="email"]'
+		)!.value = email;
+		global.fetch = jest.fn().mockResolvedValue( {
+			json: async () => ( { success: true, data: { reserved: true } } ),
+		} );
+		dialogForm.dispatchEvent(
+			new Event( 'submit', { bubbles: true, cancelable: true } )
+		);
+		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
+
+		const status = dialogForm.querySelector( '[role="status"]' )!;
+		const focusedHeading = dialog.ownerDocument.activeElement;
+		expect( focusedHeading ).toBe( dialog.querySelector( 'h2' ) );
+		expect( focusedHeading?.textContent ).toBe( 'Open your email now' );
+		expect( status.textContent ).toContain(
+			`We sent the link to ${ email }`
+		);
+		expect( status.textContent ).toContain(
+			'select “Confirm appointment”'
+		);
+		expect( status.textContent ).toContain(
+			'30 minutes from the time of your request'
+		);
+		expect( status.textContent ).not.toContain(
+			'Other people can still book'
+		);
+		expect( status.classList.contains( 'is-pending' ) ).toBe( true );
+		expect( dialog.getAttribute( 'aria-describedby' ) ).toContain(
+			status.id
+		);
+		expect( dialog.getAttribute( 'aria-describedby' ) ).not.toContain(
+			guidance.id
+		);
+		expect( dialog.querySelector( 'input' ) ).toBeNull();
 	} );
 
 	it( 'isolates the modal, associates errors, and restores focus', () => {

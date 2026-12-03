@@ -246,23 +246,12 @@ final class BookingRequestController
         $templateType = empty($meta['questions'])
             ? self::PENDING_TEMPLATE_TYPE
             : self::PENDING_QUESTIONS_TEMPLATE_TYPE;
-        [$template, $default] = $this->getConfirmationTemplates(
-            (int) ($meta['tpl_id'] ?? 0),
-            $templateType
-        );
-        $subject = Mailer::render(
-            !empty($template['subject']) ? $template['subject'] : $default['subject'],
-            $variables
-        );
-        $plain = !empty($template['body']) ? $template['body'] : $default['body'];
-        $html = !empty($template['body_html']) ? $template['body_html'] : $default['body_html'];
-        [$plain, $html] = $this->ensureRequiredConfirmationLinks($plain, $html);
-
+        $template = MailTemplatePost::getForDelivery((int) ($meta['tpl_id'] ?? 0), $templateType);
         Mailer::send(
             $meta['booker_email'],
-            $subject,
-            Mailer::render($plain, $variables),
-            Mailer::render($html, $variables),
+            Mailer::render($template['subject'], $variables),
+            Mailer::render($template['body'], $variables),
+            Mailer::render($template['body_html'], $variables),
             [],
             MailTemplate::STATUS_WARNING
         );
@@ -298,46 +287,5 @@ final class BookingRequestController
             '[imprint_link]' => $imprintUrl,
             '[post_link]' => (string) $meta['post_link'],
         ];
-    }
-
-    /**
-     * Returns the selected custom template and its default fallback.
-     *
-     * @return array{0: array<string, string>, 1: array<string, string>}
-     */
-    private function getConfirmationTemplates(int $templateId, #[\SensitiveParameter] string $templateType): array
-    {
-        $template = $templateId > 0
-            ? (MailTemplatePost::getTemplateForType($templateId, $templateType) ?? [])
-            : [];
-
-        return [$template, MailTemplatePost::getDefault($templateType)];
-    }
-
-    /**
-     * Ensures custom templates retain their required confirmation and imprint links.
-     *
-     * @return array{0: string, 1: string}
-     */
-    private function ensureRequiredConfirmationLinks(#[\SensitiveParameter] string $plain, #[\SensitiveParameter] string $html): array
-    {
-        if (strpos($plain, '[confirmation_link]') === false) {
-            $plain .= "\n\n" . __('Confirmation', 'rrze-appointment') . ': [confirmation_link]';
-        }
-        if (strpos($plain, '[imprint_link]') === false) {
-            $plain .= "\n" . __('Imprint', 'rrze-appointment') . ': [imprint_link]';
-        }
-        if (strpos($html, '[confirmation_link]') === false) {
-            $html .= '<p><a href="[confirmation_link]">'
-                . __('Confirm appointment now', 'rrze-appointment')
-                . '</a></p>';
-        }
-        if (strpos($html, '[imprint_link]') === false) {
-            $html .= '<p><a href="[imprint_link]">'
-                . __('Imprint', 'rrze-appointment')
-                . '</a></p>';
-        }
-
-        return [$plain, $html];
     }
 }

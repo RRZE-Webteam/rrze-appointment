@@ -733,12 +733,41 @@ $cal-today-outline: #fddf35;
 			}
 		}
 
+		&-guidance,
 		&-status {
 			margin: 1rem 0 0;
 			padding: 0.75rem 0.875rem;
 			border-radius: 0.375rem;
 			font-size: 0.9rem;
 			line-height: 1.45;
+		}
+
+		&-guidance,
+		&-status.is-pending,
+		&-status.is-loading {
+			border-left: 4px solid #0b5ed7;
+			background: #f0f6fc;
+			color: #04316a;
+		}
+
+		&-guidance strong {
+			display: block;
+			margin-bottom: 0.25rem;
+			font-size: 1rem;
+		}
+
+		&-status {
+			overflow-wrap: anywhere;
+
+			p {
+				margin: 0;
+				color: inherit;
+				font: inherit;
+			}
+
+			p + p {
+				margin-top: 0.5rem;
+			}
 
 			&.is-hidden {
 				display: none;
@@ -748,12 +777,6 @@ $cal-today-outline: #fddf35;
 				border-left: 4px solid #b32d2e;
 				background: #fcf0f1;
 				color: #8a2424;
-			}
-
-			&.is-loading {
-				border-left: 4px solid #0b5ed7;
-				background: #f0f6fc;
-				color: #04316a;
 			}
 
 			&.is-success {
@@ -818,11 +841,11 @@ $cal-today-outline: #fddf35;
 			background: #f6f7f7;
 		}
 
-		&-box.is-success &-form {
+		&-box.is-submitted &-form {
 			padding-top: 1rem;
 		}
 
-		&-box.is-success &-status {
+		&-box.is-submitted &-status {
 			margin-top: 0;
 		}
 

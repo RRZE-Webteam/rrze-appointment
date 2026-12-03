@@ -632,17 +632,20 @@ describe( 'frontend list view', () => {
 	it( 'keeps the requested slot available while a guest confirms their email', async () => {
 		renderAppointment();
 		slotButton( firstSlot ).click();
-		const message = 'Check your email to complete your booking.';
 		( global.fetch as jest.Mock ).mockResolvedValueOnce( {
 			json: async () => ( {
 				success: true,
-				data: { message, reserved: false },
+				data: { reserved: false },
 			} ),
 		} );
 		await submitDialog();
-		expect(
-			document.querySelector( '.rrze-appointment__overlay' )?.textContent
-		).toContain( message );
+		const status = document.querySelector(
+			'.rrze-appointment__overlay-status'
+		);
+		expect( status?.textContent ).toContain( 'ada@example.org' );
+		expect( status?.textContent ).toContain(
+			'Other people can still book this appointment until you confirm it.'
+		);
 		closeDialog();
 		expect( slotButton( firstSlot ) ).not.toBeNull();
 	} );
@@ -705,7 +708,19 @@ describe( 'frontend list view', () => {
 			document.querySelector( '.rrze-appointment__overlay-confirm' )
 				?.textContent
 		).toBe( 'Notify me' );
+		expect(
+			document.querySelector( '.rrze-appointment__overlay-guidance' )
+		).toBeNull();
 		await submitDialog();
+		expect(
+			document.querySelector( '.rrze-appointment__overlay-title' )
+				?.textContent
+		).toBe( 'Notification registered' );
+		expect(
+			document.querySelector(
+				'.rrze-appointment__overlay-status.is-pending'
+			)
+		).toBeNull();
 		const payload = ( global.fetch as jest.Mock ).mock.calls.at( -1 )[ 1 ]
 			.body as FormData;
 		expect( payload.get( 'action' ) ).toBe(

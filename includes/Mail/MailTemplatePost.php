@@ -3,6 +3,7 @@
 namespace RRZE\Appointment\Mail;
 
 use RRZE\Appointment\AppointmentException;
+use RRZE\Appointment\Booking\TokenManager;
 
 defined('ABSPATH') || exit;
 
@@ -15,6 +16,7 @@ final class MailTemplatePost
 
     private const EDITABLE_DEFAULT_META_KEY = '_rrze_appt_editable_default_template';
     private const EDITABLE_DEFAULT_CREATED_OPTION = 'rrze_appt_editable_default_template_created';
+    private const PENDING_TEMPLATE_TYPES = ['booking_pending', 'booking_pending_questions'];
     private const TEMPLATE_FIELDS = ['subject', 'body', 'body_html'];
     private const TEMPLATE_TYPES = [
         'booking_pending',
@@ -92,8 +94,7 @@ final class MailTemplatePost
         $time        = __('Time', 'rrze-appointment');
         $location    = __('Location', 'rrze-appointment');
         $bookedBy    = __('Booked by', 'rrze-appointment');
-        $confirm     = __('Confirm appointment', 'rrze-appointment');
-        $confirmQuestions = __('Confirm appointment and answer questions', 'rrze-appointment');
+        $confirm     = __('Go to confirmation page', 'rrze-appointment');
         $bookNow      = __('Book appointment now', 'rrze-appointment');
         $cancelReq   = __('Cancel request', 'rrze-appointment');
         $cancel      = __('Cancel appointment', 'rrze-appointment');
@@ -127,43 +128,21 @@ final class MailTemplatePost
             . $legal
             . '</a></p>';
 
+        if (in_array($type, self::PENDING_TEMPLATE_TYPES, true)) {
+            // The instructions and current deadline are added at delivery, including for saved copies.
+            return [
+                'subject' => __('Please confirm your appointment on [date] – [title]', 'rrze-appointment'),
+                'body' => "{$confirm}: [confirmation_link]\n\n"
+                    . "{$appointment}: [title]\n{$date}: [date]\n{$time}: [time]\n{$location}: [location]\n\n"
+                    . "{$cancelReq}: [cancel_link]\n\n{$legal}: [imprint_link]",
+                'body_html' => MailTemplate::actionButton('[confirmation_link]', $confirm)
+                    . $baseTable
+                    . '<p style="margin:0;"><a href="[cancel_link]">' . $cancelReq . '</a></p>'
+                    . $legalLink,
+            ];
+        }
+
         $defaults = [
-            'booking_pending' => [
-                'subject'   => __('Confirm appointment request: [title] on [date]', 'rrze-appointment'),
-                'body'      => sprintf(
-                    __("%s\n\n%s: [title]\n%s: [date]\n%s: [time]\n%s: [location]\n\n%s: [confirmation_link]\n%s: [cancel_link]\n\n%s: [imprint_link]", 'rrze-appointment'),
-                    __('Please confirm your appointment request:', 'rrze-appointment'),
-                    $appointment, $date, $time, $location,
-                    __('Confirm', 'rrze-appointment'),
-                    __('Cancel', 'rrze-appointment'),
-                    $legal
-                ),
-                'body_html'  =>
-                    '<p>' . __('Please confirm your appointment request:', 'rrze-appointment') . '</p>'
-                    . $baseTable
-                    . MailTemplate::actionButton('[confirmation_link]', $confirm)
-                    . '<p style="margin:0;"><a href="[cancel_link]">' . $cancelReq . '</a></p>'
-                    . $legalLink,
-            ],
-            'booking_pending_questions' => [
-                'subject'   => __('Confirm appointment and answer questions: [title] on [date]', 'rrze-appointment'),
-                'body'      => sprintf(
-                    __("%s\n\n%s: [title]\n%s: [date]\n%s: [time]\n%s: [location]\n\n%s\n\n%s: [confirmation_link]\n%s: [cancel_link]\n\n%s: [imprint_link]", 'rrze-appointment'),
-                    __('Please confirm your appointment request and answer the remaining questions:', 'rrze-appointment'),
-                    $appointment, $date, $time, $location,
-                    __('The appointment is booked only after you submit the confirmation form.', 'rrze-appointment'),
-                    __('Continue', 'rrze-appointment'),
-                    __('Cancel', 'rrze-appointment'),
-                    $legal
-                ),
-                'body_html'  =>
-                    '<p>' . __('Please confirm your appointment request and answer the remaining questions:', 'rrze-appointment') . '</p>'
-                    . $baseTable
-                    . '<p>' . __('The appointment is booked only after you submit the confirmation form.', 'rrze-appointment') . '</p>'
-                    . MailTemplate::actionButton('[confirmation_link]', $confirmQuestions)
-                    . '<p style="margin:0;"><a href="[cancel_link]">' . $cancelReq . '</a></p>'
-                    . $legalLink,
-            ],
             'booking_opening_notification' => [
                 'subject' => __('Booking is now open: [title] on [date]', 'rrze-appointment'),
                 'body' =>
@@ -352,6 +331,69 @@ final class MailTemplatePost
         } catch (\Throwable $exception) {
             throw self::createException($exception);
         }
+    }
+
+    /**
+     * Resolves editable fields and adds the instructions required when the recipient must act.
+     * Live requests and administrator test messages use the same template for rendering.
+     *
+     * @param int $templateId Selected template post, or zero to use the bundled defaults.
+     * @param string $type Email type.
+     * @return array{subject: string, body: string, body_html: string} Fields ready for placeholder substitution.
+     */
+    public static function getForDelivery(int $templateId, string $type): array
+    {
+        $stored = $templateId > 0 ? (self::getTemplateForType($templateId, $type) ?? []) : [];
+        $template = array_replace(self::getDefault($type), array_filter($stored));
+        if (!in_array($type, self::PENDING_TEMPLATE_TYPES, true)) {
+            return $template;
+        }
+
+        $instructions = $type === 'booking_pending_questions'
+            ? __('Open the confirmation page, answer the questions and select “Confirm appointment”. Only then is your appointment booked.', 'rrze-appointment')
+            : __('Open the confirmation page and select “Confirm appointment”. Only then is your appointment booked.', 'rrze-appointment');
+        $deadline = TokenManager::confirmationDeadlineNotice();
+        $action = __('Go to confirmation page', 'rrze-appointment');
+
+        $plain = $template['body'];
+        if (!str_contains($plain, '[confirmation_link]')) {
+            $plain = "{$action}: [confirmation_link]\n\n" . $plain;
+        }
+        if (!str_contains($plain, '[imprint_link]')) {
+            $plain .= "\n\n" . __('Imprint', 'rrze-appointment') . ': [imprint_link]';
+        }
+        $template['body'] = $instructions . "\n" . $deadline . "\n\n" . $plain;
+
+        $html = $template['body_html'];
+        if (!empty($stored['body_html']) && !self::hasConfirmationAnchor($html)) {
+            $html = MailTemplate::actionButton('[confirmation_link]', $action) . $html;
+        }
+        if (!str_contains($html, '[imprint_link]')) {
+            $html .= '<p><a href="[imprint_link]">' . esc_html__('Imprint', 'rrze-appointment') . '</a></p>';
+        }
+        $template['body_html'] = '<p>' . esc_html($instructions) . '</p><p>' . esc_html($deadline) . '</p>' . $html;
+
+        return $template;
+    }
+
+    /**
+     * Finds an actionable confirmation URL in a custom HTML template before rendering its placeholders.
+     * An anchor may append query parameters or a fragment to the confirmation URL.
+     *
+     * @param string $html Editable HTML body.
+     * @return bool Whether a link already targets the confirmation page.
+     */
+    private static function hasConfirmationAnchor(#[\SensitiveParameter] string $html): bool
+    {
+        $tags = new \WP_HTML_Tag_Processor($html);
+        while ($tags->next_tag('A')) {
+            $href = trim((string) $tags->get_attribute('href'));
+            if (preg_match('/^\[confirmation_link\](?:[&#]|$)/', $href) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

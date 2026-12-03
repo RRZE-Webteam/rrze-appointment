@@ -18,6 +18,22 @@ interface BookingDialogOptions {
 	onSlotSelected: ( slotValue: string ) => void;
 }
 
+/**
+ * Opens the selected time's booking request or opening notification dialog.
+ *
+ * @param options                       Context for the selected slot and its calendar.
+ * @param options.booker                Known booking identity used to prefill the form.
+ * @param options.form                  Appointment form that opened the dialog.
+ * @param options.frontendLocale        Locale used to format the appointment date.
+ * @param options.i18n                  Translated interface labels and instructions.
+ * @param options.instanceId            Prefix for accessible IDs within this calendar.
+ * @param options.slotValue             Selected appointment date and time range.
+ * @param options.triggerButton         Slot button that receives focus when the dialog closes.
+ * @param options.isSlotTooFarInAdvance Whether only an opening notification is available.
+ * @param options.isSlotUnavailable     Whether a slot can no longer be requested.
+ * @param options.onBookingSucceeded    Updates availability when the request reserves the slot.
+ * @param options.onSlotSelected        Updates the selection in the originating form.
+ */
 export function openBookingDialog( {
 	booker = {},
 	form,
@@ -91,13 +107,25 @@ export function openBookingDialog( {
 	dialogHeader.appendChild( closeButton );
 
 	const dialogIntroduction = document.createElement( 'p' );
-	dialogIntroduction.className = 'rrze-appointment__overlay-intro';
 	dialogIntroduction.id = introId;
-	dialogIntroduction.textContent = isOpeningNotification
-		? i18n.notifyDialogIntro ||
-		  'Enter your details and we will email you as soon as this appointment opens for booking.'
-		: i18n.dialogIntro ||
-		  'Enter your details to request this appointment. You will receive an email to confirm it.';
+	if ( isOpeningNotification ) {
+		dialogIntroduction.className = 'rrze-appointment__overlay-intro';
+		dialogIntroduction.textContent =
+			i18n.notifyDialogIntro ||
+			'Enter your details and we will email you as soon as this appointment opens for booking.';
+	} else {
+		dialogIntroduction.className = 'rrze-appointment__overlay-guidance';
+		const guidanceTitle = document.createElement( 'strong' );
+		guidanceTitle.textContent =
+			i18n.confirmationInstructionsTitle ||
+			'How to confirm your appointment';
+		dialogIntroduction.append(
+			guidanceTitle,
+			' ',
+			i18n.confirmationInstructions ||
+				'After you request an appointment, we will send you an email. Open the link and select “Confirm appointment” on the next page.'
+		);
+	}
 
 	const appointmentSummary = document.createElement( 'div' );
 	appointmentSummary.className = 'rrze-appointment__overlay-appointment';
@@ -239,7 +267,7 @@ export function openBookingDialog( {
 		)
 	);
 
-	const statusMessage = document.createElement( 'p' );
+	const statusMessage = document.createElement( 'div' );
 	statusMessage.id = statusId;
 	statusMessage.className = 'rrze-appointment__overlay-status is-hidden';
 	statusMessage.setAttribute( 'role', 'status' );
@@ -309,11 +337,27 @@ export function openBookingDialog( {
 		statusMessage.setAttribute( 'aria-live', 'polite' );
 	}
 
+	/**
+	 * Displays a text notice and announces errors immediately.
+	 *
+	 * @param message Localized message or paragraphs for a multi-step instruction.
+	 * @param type    Visual state and announcement priority.
+	 */
 	function showStatus(
-		message: string,
-		type: 'error' | 'loading' | 'success'
+		message: string | string[],
+		type: 'error' | 'loading' | 'success' | 'pending'
 	): void {
-		statusMessage.textContent = message;
+		if ( Array.isArray( message ) ) {
+			statusMessage.replaceChildren(
+				...message.map( ( paragraphText ) => {
+					const paragraph = document.createElement( 'p' );
+					paragraph.textContent = paragraphText;
+					return paragraph;
+				} )
+			);
+		} else {
+			statusMessage.textContent = message;
+		}
 		statusMessage.className = `rrze-appointment__overlay-status is-${ type }`;
 		statusMessage.setAttribute(
 			'role',
@@ -323,6 +367,29 @@ export function openBookingDialog( {
 			'aria-live',
 			type === 'error' ? 'assertive' : 'polite'
 		);
+	}
+
+	/**
+	 * Shows where to complete the booking and whether its slot is still available.
+	 *
+	 * @param email    Address displayed in the submitted dialog.
+	 * @param reserved Whether the request currently holds the selected slot.
+	 */
+	function showPendingConfirmation( email: string, reserved: boolean ): void {
+		const sent =
+			i18n.confirmationEmailSent ||
+			'We sent the link to %s. Open it and select “Confirm appointment”.';
+		const instructions = [ sent.replace( /%(?:1\$)?s/, () => email ) ];
+		if ( i18n.confirmationDeadline ) {
+			instructions.push( i18n.confirmationDeadline );
+		}
+		if ( ! reserved ) {
+			instructions.push(
+				i18n.unreservedNotice ||
+					'Other people can still book this appointment until you confirm it.'
+			);
+		}
+		showStatus( instructions, 'pending' );
 	}
 
 	function showFieldError( input: HTMLInputElement, message: string ): void {
@@ -424,31 +491,35 @@ export function openBookingDialog( {
 						window.location.assign( responseData.redirectUrl );
 						return;
 					}
-					if (
-						! isOpeningNotification &&
-						responseData?.reserved !== false
-					) {
-						onBookingSucceeded( slotValue );
-					}
 					isSubmitting = false;
 					dialogForm.removeAttribute( 'aria-busy' );
-					showStatus(
-						isOpeningNotification
-							? i18n.notifySuccess ||
-									'We will email you when this appointment opens for booking.'
-							: ( responseData?.reserved === false &&
-									responseData.message ) ||
-									i18n.booked ||
-									'Check your inbox to confirm the appointment. We sent a confirmation link to your email address.',
-						'success'
+					if ( isOpeningNotification ) {
+						dialogHeading.textContent =
+							i18n.notifySuccessTitle ||
+							'Notification registered';
+						showStatus(
+							i18n.notifySuccess ||
+								'We will email you when this appointment opens for booking.',
+							'success'
+						);
+					} else {
+						const reserved = responseData?.reserved !== false;
+						if ( reserved ) {
+							onBookingSucceeded( slotValue );
+						}
+						dialogHeading.textContent =
+							i18n.confirmationEmailTitle ||
+							'Open your email now';
+						showPendingConfirmation( bookerEmail, reserved );
+					}
+					formFields.remove();
+					dialogIntroduction.remove();
+					dialogElement.setAttribute(
+						'aria-describedby',
+						`${ statusId } ${ appointmentId }`
 					);
-					formFields.hidden = true;
-					dialogIntroduction.hidden = true;
-					dialogHeading.textContent = isOpeningNotification
-						? i18n.notifySuccessTitle || 'Notification registered'
-						: i18n.successTitle || 'Check your inbox';
 					dialogHeading.tabIndex = -1;
-					dialogElement.classList.add( 'is-success' );
+					dialogElement.classList.add( 'is-submitted' );
 					confirmButton.remove();
 					cancelButton.textContent = i18n.close || 'Close';
 					cancelButton.disabled = false;
@@ -495,10 +566,15 @@ export function openBookingDialog( {
 		formFields.appendChild( waitlistLabel );
 	}
 	dialogForm.appendChild( formFields );
+	if ( ! isOpeningNotification ) {
+		dialogForm.appendChild( dialogIntroduction );
+	}
 	dialogForm.appendChild( statusMessage );
 	dialogForm.appendChild( dialogActions );
 	dialogElement.appendChild( dialogHeader );
-	dialogElement.appendChild( dialogIntroduction );
+	if ( isOpeningNotification ) {
+		dialogElement.appendChild( dialogIntroduction );
+	}
 	dialogElement.appendChild( appointmentSummary );
 	dialogElement.appendChild( dialogForm );
 	overlayElement.appendChild( dialogElement );

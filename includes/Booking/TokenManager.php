@@ -28,6 +28,20 @@ final class TokenManager
     private const IMPRINT_PAGE_SLUG = 'impressum';
 
     /**
+     * Describes the time available to complete a booking, measured from token issuance.
+     *
+     * @return string Localized deadline shared by the booking form and the confirmation email.
+     */
+    public static function confirmationDeadlineNotice(): string
+    {
+        return sprintf(
+            /* translators: %d: minutes from the original booking request until its confirmation link expires. */
+            __('You have %d minutes from the time of your request to confirm.', 'rrze-appointment'),
+            intdiv(self::PENDING_TTL, 60)
+        );
+    }
+
+    /**
      * Expires reservations and orphaned cancellation tokens during background cleanup.
      * Valid pre-upgrade tokens retain their original shape until a business write.
      */

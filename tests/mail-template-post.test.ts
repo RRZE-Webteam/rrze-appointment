@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
+type DeliveryTemplate = { subject: string; body: string; body_html: string };
+
 type MailTemplatePostResult = {
 	registeredMetaCount: number;
 	plainMetaAllowed: boolean;
@@ -18,10 +20,18 @@ type MailTemplatePostResult = {
 	unsupportedTemplate: unknown;
 	allTemplates: Array< Record< string, unknown > >;
 	unknownDefault: Record< string, string >;
-	pendingDefault: Record< string, string >;
+	pendingDefault: DeliveryTemplate;
+	questionsDefault: DeliveryTemplate;
+	storedDelivery: DeliveryTemplate;
+	copyDelivery: DeliveryTemplate;
+	customLinks: DeliveryTemplate;
+	textOnlyLink: DeliveryTemplate;
+	storedTextOnlyHtml: string;
+	opening: DeliveryTemplate;
 	cancellationDefault: Record< string, string >;
 };
 
+/** Exercises stored templates and both delivery formats using the real PHP classes. */
 const getMailTemplatePostResult = (): MailTemplatePostResult => {
 	const classPath = resolve(
 		process.cwd(),
@@ -31,10 +41,12 @@ const getMailTemplatePostResult = (): MailTemplatePostResult => {
 		namespace RRZE\\Appointment {
 			defined('ABSPATH') || define('ABSPATH', __DIR__);
             require_once getcwd() . '/includes/AppointmentException.php';
+			require_once getcwd() . '/includes/Booking/TokenManager.php';
 		}
 		namespace RRZE\\Appointment\\Mail {
 			class MailTemplate {
-				public static function detailsTable( array $rows ): string { return '<table></table>'; }
+				/** Includes appointment values so tests can locate the details within the message. */
+				public static function detailsTable( array $rows ): string { return '<table><tr><td>' . implode( '</td><td>', $rows ) . '</td></tr></table>'; }
 				public static function actionButton( string $url, string $label ): string {
 					return '<a href="' . $url . '">' . $label . '</a>';
 				}
@@ -42,6 +54,26 @@ const getMailTemplatePostResult = (): MailTemplatePostResult => {
 		}
 		namespace {
 			defined('ABSPATH') || define( 'ABSPATH', __DIR__ );
+			/** Walks real DOM elements for the tag processor methods used in the mail templates. */
+			class WP_HTML_Tag_Processor {
+				private DOMDocument $document;
+				private ?DOMElement $current = null;
+				private int $position = 0;
+				/** Parses the stored HTML without loading WordPress. */
+				public function __construct( string $html ) {
+					$this->document = new DOMDocument();
+					$this->document->loadHTML( $html );
+				}
+				/** Advances to the next element with the requested tag name. */
+				public function next_tag( string $tag ): bool {
+					$this->current = $this->document->getElementsByTagName( strtolower( $tag ) )->item( $this->position++ );
+					return $this->current !== null;
+				}
+				/** Reads an attribute on the current element. */
+				public function get_attribute( string $name ): string {
+					return $this->current->getAttribute( $name );
+				}
+			}
 			class WP_Post {
 				public int $ID;
 				public string $post_title;
@@ -77,6 +109,10 @@ const getMailTemplatePostResult = (): MailTemplatePostResult => {
 			$GLOBALS['is_multisite'] = true;
 			$GLOBALS['is_super_admin'] = false;
 			function __( $value, $domain ) { return $value; }
+			/** Escapes the translated notice as it would appear in an HTML message. */
+			function esc_html( $value ) { return htmlspecialchars( $value ); }
+			/** Escapes a translated link label for the HTML body. */
+			function esc_html__( $value, $domain ) { return esc_html( $value ); }
 			function register_post_type( $type, $arguments ) {}
 			function register_post_meta( $type, $key, $arguments ) {
 				$GLOBALS['registered_meta'][ $key ] = $arguments;
@@ -144,6 +180,16 @@ const getMailTemplatePostResult = (): MailTemplatePostResult => {
 				'booking_pending_body_html' => '<p>Allowed</p><script>bad()</script>',
 			], false, true );
 			$invalidUpdate = $class::save( [ 'id' => 99, 'title' => 'Compromised' ] );
+			$storedDelivery = $class::getForDelivery( 7, 'booking_pending' );
+			foreach ( $class::getDefault( 'booking_pending_questions' ) as $field => $value ) {
+				update_post_meta( 7, 'tpl_booking_pending_questions_' . $field, $value );
+			}
+			$copyDelivery = $class::getForDelivery( 7, 'booking_pending_questions' );
+			update_post_meta( 7, 'tpl_booking_pending_questions_body', 'Other information [confirmation_link] [imprint_link]' );
+			update_post_meta( 7, 'tpl_booking_pending_questions_body_html', '<p>[confirmation_link]</p><a href="[imprint_link]">Legal</a>' );
+			$textOnlyLink = $class::getForDelivery( 7, 'booking_pending_questions' );
+			$storedTextOnlyHtml = get_post_meta( 7, 'tpl_booking_pending_questions_body_html', true );
+			update_post_meta( 7, 'tpl_booking_pending_questions_body_html', '<p><a href="[confirmation_link]#details">Custom link</a> <a href="[imprint_link]">Legal</a></p>' );
 			echo json_encode( [
 				'registeredMetaCount' => count( $GLOBALS['registered_meta'] ),
 				'plainMetaAllowed' => $plainMetaAllowed,
@@ -161,7 +207,14 @@ const getMailTemplatePostResult = (): MailTemplatePostResult => {
 				'unsupportedTemplate' => $class::getTemplateForType( 7, '../private' ),
 				'allTemplates' => $class::getAll(),
 				'unknownDefault' => $class::getDefault( 'unknown' ),
-				'pendingDefault' => $class::getDefault( 'booking_pending' ),
+				'pendingDefault' => $class::getForDelivery( 0, 'booking_pending' ),
+				'questionsDefault' => $class::getForDelivery( 0, 'booking_pending_questions' ),
+				'storedDelivery' => $storedDelivery,
+				'copyDelivery' => $copyDelivery,
+				'textOnlyLink' => $textOnlyLink,
+				'storedTextOnlyHtml' => $storedTextOnlyHtml,
+				'customLinks' => $class::getForDelivery( 7, 'booking_pending_questions' ),
+				'opening' => $class::getForDelivery( 0, 'booking_opening_notification' ),
 				'cancellationDefault' => $class::getDefault( 'cancellation' ),
 			] );
 		}
@@ -216,14 +269,82 @@ describe( 'mail template posts', () => {
 			body: '',
 			body_html: '',
 		} );
-		expect( result.pendingDefault.subject ).toContain(
-			'Confirm appointment request'
-		);
 		expect( result.cancellationDefault.body ).toContain(
 			'[cancellation_reason]'
 		);
 		expect( result.cancellationDefault.body_html ).toContain(
 			'[cancellation_reason]'
+		);
+	} );
+	it( 'puts the pending instructions, deadline and confirmation action before the appointment details', () => {
+		const { pendingDefault, questionsDefault, copyDelivery, opening } =
+			getMailTemplatePostResult();
+
+		expect( copyDelivery ).toEqual( questionsDefault );
+		for ( const template of [ pendingDefault, questionsDefault ] ) {
+			expect( template.subject ).toBe(
+				'Please confirm your appointment on [date] – [title]'
+			);
+			for ( const body of [ template.body, template.body_html ] ) {
+				expect(
+					body.match( /Only then is your appointment booked/g )
+				).toHaveLength( 1 );
+				expect( body ).toContain(
+					'30 minutes from the time of your request'
+				);
+				expect( body ).toContain( 'Go to confirmation page' );
+				expect( body ).toContain( '[confirmation_link]' );
+				expect( body.indexOf( '30 minutes' ) ).toBeLessThan(
+					body.indexOf( '[confirmation_link]' )
+				);
+				expect( body.indexOf( '[confirmation_link]' ) ).toBeLessThan(
+					body.indexOf( '[title]' )
+				);
+				expect( body ).toContain( '[cancel_link]' );
+				expect( body ).toContain( '[imprint_link]' );
+			}
+		}
+		expect( questionsDefault.body ).toContain( 'answer the questions' );
+		expect( pendingDefault.body ).not.toContain( 'answer the questions' );
+		expect( opening.body ).not.toContain( '[confirmation_link]' );
+		expect( opening.body_html ).not.toContain( '30 minutes' );
+	} );
+
+	it( 'keeps custom subjects, content and links and supplies missing actions in either format', () => {
+		const { storedDelivery, customLinks } = getMailTemplatePostResult();
+
+		expect( storedDelivery.subject ).toBe( 'Stored subject' );
+		expect( storedDelivery.body ).toContain( 'Stored body' );
+		expect( storedDelivery.body_html ).toContain( '<p>Stored HTML</p>' );
+		expect( customLinks.body_html ).toContain( '>Custom link</a>' );
+		for ( const template of [ storedDelivery, customLinks ] ) {
+			for ( const body of [ template.body, template.body_html ] ) {
+				expect( body ).toContain(
+					'Only then is your appointment booked'
+				);
+				expect( body.match( /\[confirmation_link\]/g ) ).toHaveLength(
+					1
+				);
+				expect( body.match( /\[imprint_link\]/g ) ).toHaveLength( 1 );
+			}
+		}
+	} );
+	it( 'supplies a clickable action when the HTML contains the confirmation URL only as text', () => {
+		const { customLinks, textOnlyLink, storedTextOnlyHtml } =
+			getMailTemplatePostResult();
+
+		expect( storedTextOnlyHtml ).toBe(
+			'<p>[confirmation_link]</p><a href="[imprint_link]">Legal</a>'
+		);
+		expect( textOnlyLink.body_html ).toContain( storedTextOnlyHtml );
+		expect(
+			textOnlyLink.body_html.match( /href="\[confirmation_link\]"/g )
+		).toHaveLength( 1 );
+		expect( customLinks.body_html ).toContain(
+			'<a href="[confirmation_link]#details">Custom link</a>'
+		);
+		expect( customLinks.body_html ).not.toContain(
+			'Go to confirmation page'
 		);
 	} );
 } );

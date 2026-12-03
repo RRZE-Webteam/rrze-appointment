@@ -24,6 +24,10 @@ namespace RRZE\Appointment\Mail {
         }
     }
     final class MailTemplatePost {
+        /** Resolves the selected template for the request email. */
+        public static function getForDelivery(int $templateId, string $type): array {
+            return self::getDefault($type);
+        }
         /** Supplies a minimal valid template for each delivery path. */
         public static function getDefault(string $type): array {
             return ['subject' => '[title]', 'body' => '[confirmation_link]', 'body_html' => '<p>[title]</p>'];

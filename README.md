@@ -23,7 +23,7 @@ See documenation at https://www.wp.rrze.fau.de
 
 ## Description
 
-RRZE Appointment lets you manage appointments and office hours directly in WordPress. Features include one-click booking, email reminders, early-slot notifications, login via SSO, and automatic user data import from FAUdir. Customizable templates and Gutenberg block integration make setup quick and flexible.
+RRZE Appointment lets you manage appointments and office hours directly in WordPress. Visitors request an appointment and receive an email with a link to the confirmation page. The plugin also supports email reminders, early-slot notifications, SSO login, and automatic data import from FAUdir. Customizable templates and Gutenberg block integration make setup quick and flexible.
 
 
 
@@ -35,7 +35,7 @@ RRZE Appointment lets you manage appointments and office hours directly in WordP
 
 ## Features
 - Quick and easy creation of consultation/office hours
-- One-click booking for users
+- Visitors complete their booking by selecting “Confirm appointment” on the confirmation page
 - Reminder email sent 1 day before the appointment
 - Configurable automatic deletion of completed booking data
 - Notifications when an earlier slot becomes available
