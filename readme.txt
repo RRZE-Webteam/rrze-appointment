@@ -4,7 +4,7 @@ Tags: appointments, calendar, booking
 Requires at least: 6.8
 Tested up to: 7.1.4
 Requires PHP: 8.2
-Stable tag: 2.5.2
+Stable tag: 2.5.3
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Plugin URI: https://github.com/RRZE-Webteam/rrze-appointment
@@ -14,7 +14,7 @@ Text Domain: rrze-appointment
 
 == Description ==
 
-RRZE Appointment lets you manage appointments and office hours directly in WordPress. Features include one-click booking, email reminders, early-slot notifications, login via SS=, and automatic user data import from FAUdir. Customizable templates and Gutenberg block integration make setup quick and flexible.
+RRZE Appointment lets you manage appointments and office hours directly in WordPress. Visitors request an appointment and receive an email with a link to the confirmation page. The plugin also supports email reminders, early-slot notifications, SSO login, and automatic data import from FAUdir. Customizable templates and Gutenberg block integration make setup quick and flexible.
 
 == Installation ==
 
@@ -25,7 +25,7 @@ RRZE Appointment lets you manage appointments and office hours directly in WordP
 == Features ==
 
 * Quick and easy creation of consultation/office hours
-* One-click booking for users
+* Visitors complete their booking by selecting “Confirm appointment” on the confirmation page
 * Optional personal booking limit per offer and calendar day, week, or month
 * Reminder email sent 1 day before the appointment
 * Configurable automatic deletion of completed booking data
