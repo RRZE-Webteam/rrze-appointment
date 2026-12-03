@@ -3,6 +3,7 @@
 namespace RRZE\Appointment\Presentation;
 
 use RRZE\Appointment\AppointmentException;
+use RRZE\Appointment\Booking\TokenManager;
 use RRZE\Appointment\Configuration\PluginSettings;
 
 defined('ABSPATH') || exit;
@@ -147,10 +148,11 @@ final class AssetManager
             'bookingDetailsLoading' => __('Loading booking details…', 'rrze-appointment'),
             'required' => __('required', 'rrze-appointment'),
             'dialogTitle' => __('Request appointment', 'rrze-appointment'),
-            'dialogIntro' => __('Enter your details to request this appointment. You will receive an email to confirm it.', 'rrze-appointment'),
+            'confirmationInstructionsTitle' => __('How to confirm your appointment', 'rrze-appointment'),
+            'confirmationInstructions' => __('After you request an appointment, we will send you an email. Open the link and select “Confirm appointment” on the next page.', 'rrze-appointment'),
             'selectedAppointment' => __('Selected appointment', 'rrze-appointment'),
             'closeDialog' => __('Close dialog', 'rrze-appointment'),
-            'successTitle' => __('Check your inbox', 'rrze-appointment'),
+            'confirmationEmailTitle' => __('Open your email now', 'rrze-appointment'),
             'waitlist' => __('Notify me if an earlier appointment becomes available.', 'rrze-appointment'),
             'yourAppointment' => __('Your appointment on %s at %s', 'rrze-appointment'),
             'yourEmail' => __('Email address', 'rrze-appointment'),
@@ -161,7 +163,10 @@ final class AssetManager
             'book' => __('Request appointment', 'rrze-appointment'),
             'cancel' => __('Cancel', 'rrze-appointment'),
             'booking' => __('Sending request…', 'rrze-appointment'),
-            'booked' => __('Check your inbox to confirm the appointment. We sent a confirmation link to your email address.', 'rrze-appointment'),
+            /* translators: %s: email address entered or displayed in the booking form. */
+            'confirmationEmailSent' => __('We sent the link to %s. Open it and select “Confirm appointment”.', 'rrze-appointment'),
+            'confirmationDeadline' => TokenManager::confirmationDeadlineNotice(),
+            'unreservedNotice' => __('Other people can still book this appointment until you confirm it.', 'rrze-appointment'),
             'close' => __('Close', 'rrze-appointment'),
             'bookingError' => __("We couldn't request this appointment. Please try again.", 'rrze-appointment'),
             'networkError' => __('Connection problem. Check your internet connection and try again.', 'rrze-appointment'),

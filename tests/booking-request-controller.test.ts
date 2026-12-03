@@ -5,8 +5,6 @@ type RequestControllerResult = {
 	request: Record< string, unknown >;
 	meta: Record< string, unknown >;
 	slotParts: string[];
-	plain: string;
-	html: string;
 };
 
 const getControllerResult = (): RequestControllerResult => {
@@ -56,7 +54,6 @@ const getControllerResult = (): RequestControllerResult => {
 			$getRequestData = $reflection->getMethod( 'getRequestData' );
 			$buildMeta = $reflection->getMethod( 'buildPendingMeta' );
 			$parseSlot = $reflection->getMethod( 'parseSlot' );
-			$ensureLinks = $reflection->getMethod( 'ensureRequiredConfirmationLinks' );
 			$request = $getRequestData->invoke( $controller );
 			$context = [
 				'title' => 'Consultation',
@@ -68,7 +65,6 @@ const getControllerResult = (): RequestControllerResult => {
 				'post_link' => 'https://example.test/appointment',
 				'questions' => [ [ 'id' => 'topic' ] ],
 			];
-			$links = $ensureLinks->invoke( $controller, 'Custom body', '<p>Custom body</p>' );
 			echo json_encode( [
 				'request' => $request,
 				'meta' => $buildMeta->invoke(
@@ -79,8 +75,6 @@ const getControllerResult = (): RequestControllerResult => {
 					"O'Connor"
 				),
 				'slotParts' => $parseSlot->invoke( $controller, $request['slot'] ),
-				'plain' => $links[0],
-				'html' => $links[1],
 			] );
 		}
 	`;
@@ -114,14 +108,5 @@ describe( 'booking request controller', () => {
 			'10:00',
 			'10:30',
 		] );
-	} );
-
-	it( 'restores required links in custom confirmation templates', () => {
-		const result = getControllerResult();
-
-		expect( result.plain ).toContain( '[confirmation_link]' );
-		expect( result.plain ).toContain( '[imprint_link]' );
-		expect( result.html ).toContain( 'href="[confirmation_link]"' );
-		expect( result.html ).toContain( 'href="[imprint_link]"' );
 	} );
 } );

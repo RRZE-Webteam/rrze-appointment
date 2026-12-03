@@ -178,14 +178,10 @@ final class MailTemplatesPage
         ]);
 
         foreach (self::TEMPLATE_TYPES as $type) {
-            $tpl = $templateId > 0
-                ? (MailTemplatePost::getTemplateForType($templateId, $type) ?? [])
-                : [];
-            $def = MailTemplatePost::getDefault($type);
-
-            $subject = Mailer::render(!empty($tpl['subject']) ? $tpl['subject'] : $def['subject'], $vars);
-            $plain   = Mailer::render(!empty($tpl['body'])    ? $tpl['body']    : $def['body'],    $plainVars);
-            $html    = Mailer::render(!empty($tpl['body_html']) ? $tpl['body_html'] : $def['body_html'], $htmlVars);
+            $template = MailTemplatePost::getForDelivery($templateId, $type);
+            $subject = Mailer::render($template['subject'], $vars);
+            $plain = Mailer::render($template['body'], $plainVars);
+            $html = Mailer::render($template['body_html'], $htmlVars);
 
             if (Mailer::send(
                 $to,
@@ -363,9 +359,10 @@ final class MailTemplatesPage
             'cancellation'    => __('Cancellation', 'rrze-appointment'),
             'waitlist_earlier_slot' => __('Earlier appointment available', 'rrze-appointment'),
         ];
+        $pendingNotice = __('The confirmation instructions and deadline are added automatically at the beginning of this email.', 'rrze-appointment');
         $sectionDescriptions = [
-            'booking_pending' => __('Sent to the person booking so they can confirm their appointment request.', 'rrze-appointment'),
-            'booking_pending_questions' => __('Sent instead of the regular appointment request when the confirmation page contains additional questions.', 'rrze-appointment'),
+            'booking_pending' => __('Sent to the person booking so they can confirm their appointment request.', 'rrze-appointment') . ' ' . $pendingNotice,
+            'booking_pending_questions' => __('Sent instead of the regular appointment request when the confirmation page contains additional questions.', 'rrze-appointment') . ' ' . $pendingNotice,
             'booking_opening_notification' => __('Sent when a requested appointment opens for booking.', 'rrze-appointment'),
             'booking_booker'  => __('Sent to the person booking after the appointment has been confirmed.', 'rrze-appointment'),
             'booking_host'    => __('Sent to the host after the appointment has been confirmed.', 'rrze-appointment'),

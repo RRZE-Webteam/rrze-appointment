@@ -25,11 +25,7 @@ const runAssetManager = (
 			class Bookings {
 				public const SLOTS_OPTION = 'rrze_appointment_booked_slots';
 			}
-			class TokenManager {
-				public static function getPendingSlots() {
-					return [ '2099-01-01 10:00-10:30', '2099-01-02 11:00-11:30' ];
-				}
-			}
+			require_once getcwd() . '/includes/Booking/TokenManager.php';
 		}
 		namespace RRZE\\Appointment\\Configuration {
 			class PluginSettings {
@@ -102,6 +98,10 @@ describe( 'asset manager', () => {
 			configuration: {
 				locale: 'de-DE',
 				ajaxUrl: 'https://example.test/wp-admin/admin-ajax.php',
+				i18n: {
+					confirmationDeadline:
+						'You have 30 minutes from the time of your request to confirm.',
+				},
 			},
 		} );
 		expect( result?.configuration ).not.toHaveProperty( 'bookedSlots' );

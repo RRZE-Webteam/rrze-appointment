@@ -164,22 +164,12 @@ msgstr ""
 msgid "Request appointment"
 msgstr ""
 
-#: includes/AssetManager.php:93
-msgid ""
-"Enter your details to request this appointment. You will receive an email to "
-"confirm it."
-msgstr ""
-
 #: includes/AssetManager.php:94
 msgid "Selected appointment"
 msgstr ""
 
 #: includes/AssetManager.php:95
 msgid "Close dialog"
-msgstr ""
-
-#: includes/AssetManager.php:96
-msgid "Check your inbox"
 msgstr ""
 
 #: includes/AssetManager.php:97
@@ -230,12 +220,6 @@ msgstr ""
 
 #: includes/AssetManager.php:106
 msgid "Sending request…"
-msgstr ""
-
-#: includes/AssetManager.php:107
-msgid ""
-"Check your inbox to confirm the appointment. We sent a confirmation link to "
-"your email address."
 msgstr ""
 
 #: includes/AssetManager.php:108
@@ -292,20 +276,12 @@ msgstr ""
 msgid "This appointment is no longer available."
 msgstr ""
 
-#: includes/BookingRequestController.php:217
-msgid "Confirmation"
-msgstr ""
-
 #: includes/BookingRequestController.php:220
 #: includes/BookingRequestController.php:229 includes/Bookings.php:198
 #: includes/Bookings.php:203 includes/Bookings.php:603
 #: includes/Bookings.php:609 includes/ConfirmationController.php:454
 #: includes/ConfirmationController.php:463
 msgid "Imprint"
-msgstr ""
-
-#: includes/BookingRequestController.php:224
-msgid "Confirm appointment now"
 msgstr ""
 
 #: includes/Bookings.php:208 includes/Bookings.php:213
@@ -441,79 +417,12 @@ msgstr ""
 msgid "Confirm appointment"
 msgstr ""
 
-#: includes/MailTemplatePost.php:65
-msgid "Confirm appointment and answer questions"
-msgstr ""
-
 #: includes/MailTemplatePost.php:66
 msgid "Cancel request"
 msgstr ""
 
 #: includes/MailTemplatePost.php:68
 msgid "Legal notice"
-msgstr ""
-
-#: includes/MailTemplatePost.php:100
-msgid "Confirm appointment request: [title] on [date]"
-msgstr ""
-
-#: includes/MailTemplatePost.php:102
-#, php-format
-msgid ""
-"%s\n"
-"\n"
-"%s: [title]\n"
-"%s: [date]\n"
-"%s: [time]\n"
-"%s: [location]\n"
-"\n"
-"%s: [confirmation_link]\n"
-"%s: [cancel_link]\n"
-"\n"
-"%s: [imprint_link]"
-msgstr ""
-
-#: includes/MailTemplatePost.php:103 includes/MailTemplatePost.php:110
-msgid "Please confirm your appointment request:"
-msgstr ""
-
-#: includes/MailTemplatePost.php:105
-msgid "Confirm"
-msgstr ""
-
-#: includes/MailTemplatePost.php:117
-msgid "Confirm appointment and answer questions: [title] on [date]"
-msgstr ""
-
-#: includes/MailTemplatePost.php:119
-#, php-format
-msgid ""
-"%s\n"
-"\n"
-"%s: [title]\n"
-"%s: [date]\n"
-"%s: [time]\n"
-"%s: [location]\n"
-"\n"
-"%s\n"
-"\n"
-"%s: [confirmation_link]\n"
-"%s: [cancel_link]\n"
-"\n"
-"%s: [imprint_link]"
-msgstr ""
-
-#: includes/MailTemplatePost.php:120 includes/MailTemplatePost.php:128
-msgid ""
-"Please confirm your appointment request and answer the remaining questions:"
-msgstr ""
-
-#: includes/MailTemplatePost.php:122 includes/MailTemplatePost.php:130
-msgid "The appointment is booked only after you submit the confirmation form."
-msgstr ""
-
-#: includes/MailTemplatePost.php:123
-msgid "Continue"
 msgstr ""
 
 #: includes/MailTemplatePost.php:136
@@ -3001,4 +2910,52 @@ msgstr ""
 
 #: includes/Booking/AppointmentBlock.php
 msgid "Please return to the appointment page and select your offer again."
+msgstr ""
+
+#: includes/Presentation/AssetManager.php
+msgid "How to confirm your appointment"
+msgstr ""
+
+#: includes/Presentation/AssetManager.php
+msgid "After you request an appointment, we will send you an email. Open the link and select “Confirm appointment” on the next page."
+msgstr ""
+
+#: includes/Presentation/AssetManager.php
+msgid "Open your email now"
+msgstr ""
+
+#. translators: %s: Email address shown in the booking form.
+#: includes/Presentation/AssetManager.php
+#, php-format
+msgid "We sent the link to %s. Open it and select “Confirm appointment”."
+msgstr ""
+
+#: includes/Presentation/AssetManager.php
+msgid "Other people can still book this appointment until you confirm it."
+msgstr ""
+
+#. translators: %d: Number of minutes a confirmation link is valid.
+#: includes/Booking/TokenManager.php
+#, php-format
+msgid "You have %d minutes from the time of your request to confirm."
+msgstr ""
+
+#: includes/Mail/MailTemplatePost.php
+msgid "Please confirm your appointment on [date] – [title]"
+msgstr ""
+
+#: includes/Mail/MailTemplatePost.php
+msgid "Open the confirmation page and select “Confirm appointment”. Only then is your appointment booked."
+msgstr ""
+
+#: includes/Mail/MailTemplatePost.php
+msgid "Open the confirmation page, answer the questions and select “Confirm appointment”. Only then is your appointment booked."
+msgstr ""
+
+#: includes/Mail/MailTemplatePost.php
+msgid "Go to confirmation page"
+msgstr ""
+
+#: includes/Admin/MailTemplatesPage.php
+msgid "The confirmation instructions and deadline are added automatically at the beginning of this email."
 msgstr ""
