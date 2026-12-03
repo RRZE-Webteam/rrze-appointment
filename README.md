@@ -96,13 +96,13 @@ Open **Access & SSO** on the relevant site's RRZE Appointment settings page to c
 Access roles determine who can work with bookings and who can assign roles. Switching on SSO adds an identity check
 for everyone on that site's appointment management screen. Each site's SSO setting starts off.
 
-To enable protection, choose the responsible people and everyone who can view and cancel bookings.
+To enable protection, choose the responsible people and each person's level of booking access.
 Save these permissions, make sure the SSO integration is ready, and sign in with the SSO identity
 that matches your own WordPress account. Then enable SSO for the site. Setup can activate an installed
 and permitted RRZE-AC plugin on this site. Public bookings, emails, cron and encrypted-storage
 migration keep their own access rules.
 
-The management page and its REST list/cancellation routes require both the existing WordPress
+The management page and its REST list, print and cancellation routes require both the existing WordPress
 permission and an active SSO session mapped to the same WordPress account. RRZE-AC and RRZE-SSO
 must be active and configured; the RRZE-SSO helper requires its `force_sso` configuration and
 initialized identity providers. Setup never changes that configuration or existing AC rules.
@@ -141,18 +141,20 @@ roles, and confirm the change. Eligible previous managers are offered for confir
 the list controls access for everyone, including administrators. Existing sites keep their current
 permissions until someone explicitly saves this setup.
 
-| Appointment role | View and cancel bookings | Assign appointment roles |
-| --- | --- | --- |
-| Responsible with booking access | Yes | Yes |
-| Responsible without booking access | No | Yes |
-| View and cancel | Yes | No |
-| No access | No | No |
+| Appointment role | View and print bookings | Cancel current bookings | Assign appointment roles |
+| --- | --- | --- | --- |
+| Responsible with booking access | Current and retained past | Yes | Yes |
+| Responsible without booking access | No | No | Yes |
+| View and cancel | Current and retained past | Yes | No |
+| View only | Current and retained past | No | No |
+| View upcoming appointments only | Upcoming and ongoing | No | No |
+| No access | No | No | No |
 
 Both responsible roles require site membership and the effective WordPress capabilities
 `read` and `manage_options`, including capabilities granted by WordPress filters. A multisite
 super administrator also needs `manage_options` from a role or individual grant on that site
 to be assigned responsibility. At least one eligible responsible administrator must remain.
-Other site members with editor permissions can receive the **View and cancel** role.
+Other site members with editor permissions can receive **View and cancel** or either view-only role.
 Manage roles under **Settings → RRZE Appointment →
 Access & SSO**. A responsible administrator without booking access can assign roles to other
 people. Another authorized account must grant that administrator access to bookings.
@@ -188,6 +190,9 @@ share a bounded database advisory lock, refresh option caches, reject stale form
 the previous policy on failure. Policy writes use compare-and-swap; failures deny access (503).
 No SSO claims or authentication results are persisted. Server code and database administrators remain
 trusted infrastructure; these application permissions do not isolate data from someone controlling PHP.
+
+Sites can continue using their existing role assignments after updating. Format 3 supports
+the two view-only roles. Once the site uses format 3, older role forms cannot overwrite those grants.
 
 Users without a base grant do not see the Appointments menu. Direct links display a private, data-free
 explanation. Users who only need to renew SSO still see the menu and an explicit sign-in action.
@@ -281,8 +286,8 @@ quota for sites where the shared source address would restrict legitimate demand
 ### Appointment administration
 
 The **Appointments** overview uses WordPress DataViews with search, sorting,
-date and host filters, column selection, and pagination. Current bookings can
-be cancelled from a confirmation dialog, with an optional reason when enabled
+date and host filters, column selection, and pagination. People with cancellation rights can
+cancel current bookings from a confirmation dialog, with an optional reason when enabled
 in the settings.
 
 Before a site configures user restrictions, administrators and its legacy appointment managers
@@ -293,6 +298,8 @@ to be enabled as public endpoints.
 
 When **Booking data retention** is greater than zero, the **Appointments**
 overview offers **Current appointments** and **Past appointments** views.
+People with **View upcoming appointments only** see the current view. An open list
+refreshes when a displayed appointment ends so that its details disappear from that view.
 Current appointments include ongoing appointments. After their end time,
 appointments appear in the past view, newest first, until their retention
 period expires. Past appointments cannot be cancelled from the overview.
@@ -304,6 +311,14 @@ their appointment titles remain visible.
 
 With a retention period of zero, the past view is unavailable. The daily
 cleanup continues to remove expired booking data from the database.
+
+Choose **Print appointments** to print today, the next number of calendar days, all upcoming
+appointments, all retained past appointments, or both periods. Today counts as day one in
+the website's time zone. The dialog offers past appointments to people who can see the history.
+Pick all staff or one host. The printout includes matching bookings across all table pages,
+grouped by day and appointment title, then ordered by start time. It shows host and booker
+names where visible and omits email addresses. The browser handles the print job.
+The plugin discards the temporary print view when the print dialog closes.
 
 
 ## Dependencies

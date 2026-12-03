@@ -7,6 +7,7 @@ define('MINUTE_IN_SECONDS', 60);
 $scenario = json_decode(stream_get_contents(STDIN), true) ?: [];
 $GLOBALS['scenario'] = $scenario;
 $GLOBALS['writes'] = 0;
+$GLOBALS['bookingReads'] = 0;
 $GLOBALS['cleared_hooks'] = [];
 $GLOBALS['routes'] = [];
 $GLOBALS['options'] = [
@@ -43,11 +44,26 @@ $GLOBALS['options'] = [
         '2026-08-20 11:45-12:15' => ['title' => 'Ongoing appointment', 'person_id' => 1],
     ],
 ];
+if (isset($scenario['role'])) {
+    $policy = ['version' => 3, 'restricted' => true, 'revision' => 1,
+        'owners' => [9], 'access_owners' => [], 'managers' => [], 'viewers' => [], 'future_viewers' => []];
+    $policy[$scenario['role']][] = 7;
+    $GLOBALS['options']['rrze_appointment_access_policy'] = $policy;
+}
+if (isset($scenario['booked'])) {
+    $GLOBALS['options']['rrze_appointment_booked_slots_meta'] = $scenario['booked'];
+}
 $GLOBALS['options']['rrze_appointment_booked_slots'] = array_keys(
     $GLOBALS['options']['rrze_appointment_booked_slots_meta']
 );
 
-function get_option($key, $default = false) { return $GLOBALS['options'][$key] ?? $default; }
+/** Tracks reads of protected synthetic bookings until the REST response is returned. */
+function get_option($key, $default = false) {
+    if (str_starts_with($key, 'rrze_appointment_booked_slots')) {
+        ++$GLOBALS['bookingReads'];
+    }
+    return $GLOBALS['options'][$key] ?? $default;
+}
 function update_option($key, $value, $autoload = null) {
     if (!empty($GLOBALS['scenario']['failFirstWrite']) && $key === 'rrze_appointment_booked_slots') {
         throw new RuntimeException('Simulated failed booking write.');
@@ -70,6 +86,14 @@ function current_time($type) {
 function get_post_meta($postId, $key, $single) { return ''; }
 function get_the_title($postId) { return 'Host ' . $postId; }
 function current_user_can($capability) { return $GLOBALS['scenario']['canManage'] ?? true; }
+/** Supplies the two site members used for role-based REST tests. */
+function get_userdata($id) { return (object) ['ID' => $id, 'display_name' => 'Member ' . $id, 'user_login' => 'member' . $id]; }
+/** The responsible administrator can manage options and both synthetic members can edit content. */
+function user_can($user, $capability) { return $capability !== 'manage_options' || $user->ID === 9; }
+/** The fixture has no network-level privileges. */
+function is_multisite() { return false; }
+/** Returns a synthetic site secret for opaque host grouping keys. */
+function wp_salt($scheme) { return 'test-' . $scheme; }
 function get_current_user_id() { return $GLOBALS['scenario']['userId'] ?? 0; }
 function get_current_blog_id() { return 1; }
 function is_user_member_of_blog($userId, $blogId) { return $GLOBALS['scenario']['member'] ?? true; }
@@ -142,7 +166,12 @@ $page = new \RRZE\Appointment\Admin\BookingsPage();
 $controller = new \RRZE\Appointment\Controller\AdminBookingsController();
 $controller->registerRoutes();
 $request = new WP_REST_Request($scenario['params'] ?? [], $scenario['nonce'] ?? 'test-nonce');
-$api = !empty($scenario['cancel']) ? $controller->cancelBooking($request) : $controller->getBookings($request);
+$api = match (true) {
+    !empty($scenario['cancel']) => $controller->cancelBooking($request),
+    !empty($scenario['print']) => $controller->getPrintBookings($request),
+    default => $controller->getBookings($request),
+};
+$apiReads = $GLOBALS['bookingReads'];
 ob_start();
 $page->render();
 $html = ob_get_clean();
@@ -153,6 +182,7 @@ echo json_encode([
     'cancelTokens' => array_keys(get_option('rrze_appointment_cancel_tokens', [])),
     'writes' => $GLOBALS['writes'],
     'api' => $api,
+    'apiReads' => $apiReads,
     'mails' => \RRZE\Appointment\Mail\Mailer::$mails,
     'clearedHooks' => $GLOBALS['cleared_hooks'],
     'routes' => array_map(static fn($route) => [

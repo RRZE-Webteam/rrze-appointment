@@ -31,7 +31,8 @@ RRZE Appointment lets you manage appointments and office hours directly in WordP
 * Configurable automatic deletion of completed booking data
 * Notifications when an earlier slot becomes available
 * Integration of person data from FAUdir
-* User-friendly booking management
+* Booking management with view-only roles for all retained bookings or upcoming and ongoing appointments
+* Browser printing by date range and host, grouped by day and office hour
 * Flexible customization options
 * Consistent with the FAU corporate design
 * Templates for customizing email notifications

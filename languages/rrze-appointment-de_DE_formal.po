@@ -4,8 +4,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RRZE Appointment\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/rrze-appointment\n"
-"POT-Creation-Date: 2026-08-20T07:55:32+00:00\n"
-"PO-Revision-Date: 2026-08-20 09:55+0200\n"
+"POT-Creation-Date: 2026-12-03T16:45:00+00:00\n"
+"PO-Revision-Date: 2026-12-03 17:45+0100\n"
 "Last-Translator: RRZE Webteam\n"
 "Language-Team: Deutsch (Sie)\n"
 "Language: de\n"
@@ -224,6 +224,7 @@ msgstr "Abbrechen"
 msgid "Sending request…"
 msgstr "Anfrage wird gesendet …"
 
+#: build/admin-bookings.js
 #: includes/AssetManager.php:108
 msgid "Close"
 msgstr "Schließen"
@@ -639,6 +640,7 @@ msgstr "Link zum Impressum"
 msgid "Link to post or page"
 msgstr "Link zum Beitrag oder zur Seite"
 
+#: build/admin-bookings.js
 #: includes/Admin/BookingsPage.php
 #: includes/Settings.php:107 includes/Settings.php:108
 #: includes/Settings.php:297
@@ -1480,7 +1482,7 @@ msgstr "Terminzeiten verwalten"
 msgid "Schedules"
 msgstr "Zeitpläne"
 
-#: build/index.js:192
+#: build/admin-bookings.js build/index.js:192
 msgid "All appointments"
 msgstr "Alle Termine"
 
@@ -3285,8 +3287,8 @@ msgid "Administrators and additional people"
 msgstr "Administratoren und zusätzlich freigegebene Personen"
 
 #: includes/Admin/SettingsPage.php
-msgid "Who can view and cancel appointments?"
-msgstr "Wer darf Termine einsehen und stornieren?"
+msgid "Who can view appointments?"
+msgstr "Wer darf Termine einsehen?"
 
 #: includes/Admin/SettingsPage.php
 msgid "SSO sign-in"
@@ -3367,8 +3369,8 @@ msgid "Do not assign responsibility"
 msgstr "Keine Verantwortung zuweisen"
 
 #: includes/Admin/AccessSettings.php
-msgid "Only website administrators can manage access. Booking access lets a person view and cancel appointments."
-msgstr "Nur Administratoren dieser Website können die Verantwortung übernehmen. Wer Dateneinsicht hat, darf Termine einsehen und stornieren."
+msgid "Only website administrators can manage access. View only includes upcoming and retained past appointments. Both view-only roles can print the appointments they can see."
+msgstr "Nur Administratorinnen und Administratoren dieser Website können Zugriffsrechte vergeben. „Nur Einsicht“ umfasst anstehende und noch gespeicherte vergangene Termine. Beide Leserollen dürfen die für sie sichtbaren Termine drucken."
 
 #: includes/Admin/AccessSettings.php
 msgid "Add an administrator to this website before assigning responsibility."
@@ -3461,3 +3463,77 @@ msgstr "Zur Bestätigungsseite"
 #: includes/Admin/MailTemplatesPage.php
 msgid "The confirmation instructions and deadline are added automatically at the beginning of this email."
 msgstr "Das Plugin fügt die Anleitung zur Bestätigung und die Frist automatisch am Anfang dieser E-Mail ein."
+
+#: build/admin-bookings.js
+msgid "Find and print appointments."
+msgstr "Termine suchen und drucken."
+
+#: build/admin-bookings.js
+msgid "Print appointments"
+msgstr "Termine drucken"
+
+#: build/admin-bookings.js
+msgid "Today only"
+msgstr "Nur heute"
+
+#: build/admin-bookings.js
+msgid "Next several days"
+msgstr "Die nächsten X Tage"
+
+#: build/admin-bookings.js
+msgid "All upcoming appointments"
+msgstr "Alle anstehenden Termine"
+
+#: build/admin-bookings.js
+msgid "All past appointments"
+msgstr "Alle vergangenen Termine"
+
+#: build/admin-bookings.js
+msgid "No appointments match this selection."
+msgstr "Keine Termine für diese Auswahl"
+
+#: build/admin-bookings.js
+#. translators: %d: number of calendar days, including today.
+#, javascript-format
+msgid "Next %d days, including today"
+msgstr "Die nächsten %d Tage einschließlich heute"
+
+#: build/admin-bookings.js
+msgid "Period"
+msgstr "Zeitraum"
+
+#: build/admin-bookings.js
+msgid "Number of days, including today"
+msgstr "Anzahl der Tage einschließlich heute"
+
+#: build/admin-bookings.js
+msgid "Appointment host"
+msgstr "Sprechstundenleitung"
+
+#: build/admin-bookings.js
+msgid "All appointment hosts"
+msgstr "Alle Mitarbeitenden"
+
+#: build/admin-bookings.js
+msgid "Print"
+msgstr "Drucken"
+
+#: includes/Admin/AccessSettings.php
+msgid "View only"
+msgstr "Nur Einsicht"
+
+#: includes/Admin/AccessSettings.php
+msgid "View upcoming appointments only"
+msgstr "Nur zukünftige Termine einsehen"
+
+#: includes/Controller/AdminBookingsController.php
+msgid "Your appointment access allows viewing only."
+msgstr "Sie dürfen Termine nur einsehen."
+
+#: includes/Controller/AdminBookingsController.php
+msgid "Select a print period and enter a positive whole number for a day range."
+msgstr "Wählen Sie einen Druckzeitraum. Geben Sie für die Anzahl der Tage eine positive ganze Zahl ein."
+
+#: includes/Controller/AdminBookingsController.php
+msgid "Your appointment access allows upcoming appointments only."
+msgstr "Sie dürfen nur anstehende Termine einsehen."

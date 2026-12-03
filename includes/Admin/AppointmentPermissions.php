@@ -16,7 +16,19 @@ final class AppointmentPermissions
      */
     public static function currentUserCanManage(): bool
     {
-        return self::hasBaseGrant(AccessPolicy::read());
+        return self::bookingLevel(AccessPolicy::read()) >= AccessPolicy::VIEW_UPCOMING;
+    }
+
+    /** Checks whether the current booking grant includes retained past appointments, before SSO and retention checks. */
+    public static function canViewPast(): bool
+    {
+        return self::bookingLevel(AccessPolicy::read()) >= AccessPolicy::VIEW_ALL;
+    }
+
+    /** Checks whether the current booking grant allows cancellations, before the separate SSO check. */
+    public static function canCancel(): bool
+    {
+        return self::bookingLevel(AccessPolicy::read()) === AccessPolicy::VIEW_AND_CANCEL;
     }
 
     /**
@@ -24,13 +36,13 @@ final class AppointmentPermissions
      *
      * @param array|\WP_Error|null $policy Policy already read for this decision.
      */
-    private static function hasBaseGrant(array|\WP_Error|null $policy): bool
+    private static function bookingLevel(array|\WP_Error|null $policy): int
     {
         if ($policy !== null) {
-            return is_array($policy) && AccessPolicy::hasBookingGrant($policy, get_current_user_id());
+            return is_array($policy) ? AccessPolicy::bookingLevel($policy, get_current_user_id()) : AccessPolicy::NO_BOOKINGS;
         }
         if (current_user_can('manage_options')) {
-            return true;
+            return AccessPolicy::VIEW_AND_CANCEL;
         }
 
         $userId = get_current_user_id();
@@ -38,25 +50,22 @@ final class AppointmentPermissions
             $userId < 1
             || !is_user_member_of_blog($userId, get_current_blog_id())
         ) {
-            return false;
+            return AccessPolicy::NO_BOOKINGS;
         }
 
         $allowedUserIds = PluginSettings::get('appointment_manager_user_ids');
-        if (!is_array($allowedUserIds)) {
-            return false;
-        }
-
-        return in_array($userId, array_map('absint', $allowedUserIds), true);
+        return is_array($allowedUserIds) && in_array($userId, array_map('absint', $allowedUserIds), true)
+            ? AccessPolicy::VIEW_AND_CANCEL : AccessPolicy::NO_BOOKINGS;
     }
 
-    /** Authorizes actual booking reads and cancellations through the same decision. */
+    /** Authorizes reading upcoming bookings with the current site grant and any required SSO session. */
     public static function dataAccess(): true|\WP_Error
     {
         $policy = AccessPolicy::read();
         if (is_wp_error($policy)) {
             return $policy;
         }
-        return self::hasBaseGrant($policy) ? BackendSsoAccess::check() : self::forbidden();
+        return self::bookingLevel($policy) >= AccessPolicy::VIEW_UPCOMING ? BackendSsoAccess::check() : self::forbidden();
     }
 
     /** Authorizes either kind of responsible administrator to open the protected role editor. */

@@ -15,6 +15,7 @@ body.toplevel_page_rrze-appointment-bookings {
 	}
 
 	&__toolbar,
+	&__toolbar-actions,
 	&__views {
 		display: flex;
 		align-items: center;
@@ -229,4 +230,102 @@ body.toplevel_page_rrze-appointment-bookings {
 	justify-content: flex-end;
 	gap: 12px;
 	margin-top: 24px;
+}
+
+.rrze-appointment-print-form {
+	display: grid;
+	gap: 16px;
+	min-width: min(320px, 100%);
+
+	p {
+		margin: 0;
+	}
+}
+
+.rrze-appointment-print {
+	display: none;
+}
+
+@media print {
+
+	body.rrze-appointment-printing {
+		background: #fff;
+		margin: 0;
+		min-width: 0;
+		overflow: visible;
+
+		> :not(.rrze-appointment-print) {
+			display: none !important;
+		}
+
+		> .rrze-appointment-print {
+			display: block;
+			color: #000;
+			font: 11pt/1.4 sans-serif;
+
+			h1,
+			h2,
+			h3 {
+				color: inherit;
+				break-after: avoid;
+			}
+
+			h1 {
+				margin: 0;
+				font-size: 19pt;
+			}
+
+			h2 {
+				margin: 0.6em 0 0.2em;
+				font-size: 14pt;
+			}
+
+			table {
+				border-collapse: collapse;
+				width: 100%;
+				margin-bottom: 0.8em;
+			}
+
+			h3 {
+				margin: 0;
+				font-size: 12pt;
+				font-weight: 700;
+			}
+
+			thead p {
+				margin: 0;
+				color: #50575e;
+				font-size: 10pt;
+			}
+
+			thead {
+				display: table-header-group;
+				break-inside: avoid;
+				break-after: avoid;
+			}
+
+			tr {
+				break-inside: avoid;
+			}
+
+			th,
+			td {
+				border-bottom: 1px solid #999;
+				padding: 0.3em 0.5em 0.3em 0;
+				text-align: start;
+				overflow-wrap: anywhere;
+			}
+
+			thead td {
+				padding: 0;
+				border: 0;
+			}
+
+			th:first-child,
+			tbody td:first-child {
+				white-space: nowrap;
+				width: 8em;
+			}
+		}
+	}
 }

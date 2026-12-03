@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-08-20T07:55:32+00:00\n"
+"POT-Creation-Date: 2026-12-03T16:45:00+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: rrze-appointment\n"
@@ -222,6 +222,7 @@ msgstr ""
 msgid "Sending request…"
 msgstr ""
 
+#: build/admin-bookings.js
 #: includes/AssetManager.php:108
 msgid "Close"
 msgstr ""
@@ -601,6 +602,7 @@ msgstr ""
 msgid "Link to post or page"
 msgstr ""
 
+#: build/admin-bookings.js
 #: includes/Admin/BookingsPage.php
 #: includes/Settings.php:107 includes/Settings.php:108
 #: includes/Settings.php:297
@@ -1401,7 +1403,7 @@ msgstr ""
 msgid "Schedules"
 msgstr ""
 
-#: build/index.js:192
+#: build/admin-bookings.js build/index.js:192
 msgid "All appointments"
 msgstr ""
 
@@ -2783,7 +2785,7 @@ msgid "Administrators and additional people"
 msgstr ""
 
 #: includes/Admin/SettingsPage.php
-msgid "Who can view and cancel appointments?"
+msgid "Who can view appointments?"
 msgstr ""
 
 #: includes/Admin/SettingsPage.php
@@ -2865,7 +2867,7 @@ msgid "Do not assign responsibility"
 msgstr ""
 
 #: includes/Admin/AccessSettings.php
-msgid "Only website administrators can manage access. Booking access lets a person view and cancel appointments."
+msgid "Only website administrators can manage access. View only includes upcoming and retained past appointments. Both view-only roles can print the appointments they can see."
 msgstr ""
 
 #: includes/Admin/AccessSettings.php
@@ -2958,4 +2960,78 @@ msgstr ""
 
 #: includes/Admin/MailTemplatesPage.php
 msgid "The confirmation instructions and deadline are added automatically at the beginning of this email."
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Find and print appointments."
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Print appointments"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Today only"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Next several days"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "All upcoming appointments"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "All past appointments"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "No appointments match this selection."
+msgstr ""
+
+#: build/admin-bookings.js
+#. translators: %d: number of calendar days, including today.
+#, javascript-format
+msgid "Next %d days, including today"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Period"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Number of days, including today"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Appointment host"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "All appointment hosts"
+msgstr ""
+
+#: build/admin-bookings.js
+msgid "Print"
+msgstr ""
+
+#: includes/Admin/AccessSettings.php
+msgid "View only"
+msgstr ""
+
+#: includes/Admin/AccessSettings.php
+msgid "View upcoming appointments only"
+msgstr ""
+
+#: includes/Controller/AdminBookingsController.php
+msgid "Your appointment access allows viewing only."
+msgstr ""
+
+#: includes/Controller/AdminBookingsController.php
+msgid "Select a print period and enter a positive whole number for a day range."
+msgstr ""
+
+#: includes/Controller/AdminBookingsController.php
+msgid "Your appointment access allows upcoming appointments only."
 msgstr ""
