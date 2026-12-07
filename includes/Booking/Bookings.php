@@ -75,7 +75,7 @@ final class Bookings
     }
 
     /**
-     * Returns current bookings or retained past bookings, filtered by date or person.
+     * Returns current, retained past, or all visible bookings, filtered by date or person.
      *
      * Current bookings include appointments that have not ended yet. The past
      * view requires a positive retention period and excludes expired records,
@@ -83,7 +83,9 @@ final class Bookings
      * newest first; current bookings are sorted earliest first.
      * Dates use `Y-m-d` and both date boundaries are inclusive.
      *
-     * @param array{view?: string, date_from?: string, date_to?: string, person_id?: int|string} $filter
+     * @param array{view?: 'current'|'past'|'all', date_from?: string, date_to?: string, person_id?: int|string} $filter
+     * @param \DateTimeImmutable|null $now Site-local reference time shared with a caller's calendar boundaries.
+     * @param float|null $expiresInSeconds Receives seconds from that same instant to the earliest future end among results.
      * @return array<int, array{
      *     slot: string,
      *     date: string,
@@ -92,6 +94,7 @@ final class Bookings
      *     location: mixed,
      *     person_id: int,
      *     person_name: string,
+     *     person_email: string,
      *     booker_name: mixed,
      *     booker_email: mixed,
      *     tpl_id: int,
@@ -99,16 +102,22 @@ final class Bookings
      * }>
      * @throws AppointmentException When persisted booking data cannot be processed.
      */
-    public static function getAll(#[\SensitiveParameter] array $filter = []): array
-    {
+    public static function getAll(
+        #[\SensitiveParameter] array $filter = [],
+        ?\DateTimeImmutable $now = null,
+        ?float &$expiresInSeconds = null
+    ): array {
         try {
-            $showPast = ($filter['view'] ?? 'current') === 'past';
+            $expiresInSeconds = null;
+            $nextEnd = null;
+            $view = $filter['view'] ?? 'current';
+            $includePast = in_array($view, ['past', 'all'], true);
             $retentionDays = min(self::MAX_RETENTION_DAYS, max(0, (int) PluginSettings::get('retention_days')));
-            if ($showPast && $retentionDays === 0) {
+            if ($view === 'past' && $retentionDays === 0) {
                 return [];
             }
 
-            $now = current_datetime();
+            $now ??= current_datetime();
             $allMeta = self::getStoredMetadata();
             $bookings = [];
             $hideAllDetails = (bool) PluginSettings::get('sensitive_mode_enabled');
@@ -119,10 +128,12 @@ final class Bookings
                 }
 
                 $slotEnd = self::getSlotEnd($slot);
-                if ($slotEnd === null || ($slotEnd <= $now) !== $showPast) {
+                if ($slotEnd === null) {
                     continue;
                 }
-                if ($showPast && $slotEnd->modify("+{$retentionDays} days") <= $now) {
+                $ended = $slotEnd <= $now;
+                if (($ended && (!$includePast || $slotEnd->modify("+{$retentionDays} days") <= $now))
+                    || (!$ended && $view === 'past')) {
                     continue;
                 }
 
@@ -133,10 +144,16 @@ final class Bookings
                 );
                 if (self::matchesFilter($booking, $filter)) {
                     $bookings[] = $booking;
+                    if (!$ended && ($nextEnd === null || $slotEnd < $nextEnd)) {
+                        $nextEnd = $slotEnd;
+                    }
                 }
             }
 
-            $sortDirection = $showPast ? -1 : 1;
+            if ($nextEnd !== null) {
+                $expiresInSeconds = $nextEnd->getTimestamp() - $now->getTimestamp() - (int) $now->format('u') / 1_000_000;
+            }
+            $sortDirection = $view === 'past' ? -1 : 1;
             usort(
                 $bookings,
                 static fn(array $first, array $second): int => $sortDirection * strcmp($first['slot'], $second['slot'])
@@ -415,6 +432,7 @@ final class Bookings
             'location' => $isAnonymized ? '' : ($meta['location'] ?? ''),
             'person_id' => $personId,
             'person_name' => $isAnonymized ? '' : self::resolvePersonName($personId, $meta),
+            'person_email' => $isAnonymized ? '' : (string) ($meta['person_email'] ?? ''),
             'booker_name' => $isAnonymized ? '' : ($meta['booker_name'] ?? ''),
             'booker_email' => $isAnonymized ? '' : ($meta['booker_email'] ?? ''),
             'tpl_id' => $isAnonymized ? 0 : (int) ($meta['tpl_id'] ?? 0),

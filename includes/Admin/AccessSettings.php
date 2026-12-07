@@ -64,22 +64,26 @@ final class AccessSettings
      * Decodes the mutually exclusive role selectors or an already-issued owners/managers form.
      * The trailing marker detects truncated PHP requests before a missing row can revoke access.
      *
-     * @return array{owners: array, access_owners: array, managers: array}|null Null for incomplete or malformed submissions.
+     * @return array{owners: array, access_owners: array, managers: array, viewers: array, future_viewers: array}|null Null for incomplete or malformed submissions.
      */
     private static function postedGrants(): ?array
     {
+        $grants = ['owners' => [], 'access_owners' => [], 'managers' => [], 'viewers' => [], 'future_viewers' => []];
         if (!isset($_POST['role_form'])) {
             $owners = $_POST['owners'] ?? [];
             $managers = $_POST['managers'] ?? [];
             return is_array($owners) && is_array($managers)
-                ? ['owners' => wp_unslash($owners), 'access_owners' => [], 'managers' => wp_unslash($managers)] : null;
+                ? array_merge($grants, ['owners' => wp_unslash($owners), 'managers' => wp_unslash($managers)]) : null;
         }
         $roles = $_POST['roles'] ?? [];
-        if (!in_array($_POST['role_form'], ['1', '2'], true) || ($_POST['roles_complete'] ?? '') !== '1' || !is_array($roles)) {
+        if (!in_array($_POST['role_form'], ['1', '2', '3'], true) || ($_POST['roles_complete'] ?? '') !== '1' || !is_array($roles)) {
             return null;
         }
-        $allowed = $_POST['role_form'] === '2' ? ['none', 'owners', 'access_owners', 'managers'] : ['none', 'owners', 'managers'];
-        $grants = ['owners' => [], 'access_owners' => [], 'managers' => []];
+        $allowed = match ($_POST['role_form']) {
+            '1' => ['none', 'owners', 'managers'],
+            '2' => ['none', 'owners', 'access_owners', 'managers'],
+            '3' => array_merge(['none'], array_keys($grants)),
+        };
         foreach ($roles as $id => $role) {
             if (!is_int($id) || $id < 1 || !in_array($role, $allowed, true)) {
                 return null;
@@ -123,8 +127,10 @@ final class AccessSettings
             wp_die(esc_html__('This access change is not permitted. Reload the page and try again.', 'rrze-appointment'), '', ['response' => 403]);
             return;
         }
-        $accessOwners = ($_POST['role_form'] ?? '') === '2' ? $grants['access_owners'] : null;
-        $result = AccessPolicy::change($operation, $grants['owners'], $grants['managers'], $token, $accessOwners);
+        $formVersion = (int) ($_POST['role_form'] ?? 1);
+        $accessOwners = $formVersion >= 2 ? $grants['access_owners'] : null;
+        $readerGrants = $formVersion === 3 ? ['viewers' => $grants['viewers'], 'future_viewers' => $grants['future_viewers']] : null;
+        $result = AccessPolicy::change($operation, $grants['owners'], $grants['managers'], $token, $accessOwners, $readerGrants);
         if (is_wp_error($result)) {
             if ($result->get_error_code() === 'rrze_appointment_owner_required') {
                 if (!$onSettings) {
@@ -314,6 +320,8 @@ final class AccessSettings
             'owners' => __('Responsible with booking access', 'rrze-appointment'),
             'access_owners' => __('Responsible without booking access', 'rrze-appointment'),
             'managers' => __('View and cancel', 'rrze-appointment'),
+            'viewers' => __('View only', 'rrze-appointment'),
+            'future_viewers' => __('View upcoming appointments only', 'rrze-appointment'),
         ];
     }
 
@@ -340,13 +348,15 @@ final class AccessSettings
             'owners' => $recover ? [] : ($policy['owners'] ?? ($operation === 'setup' ? [$actor] : [])),
             'access_owners' => $recover ? [] : ($policy['access_owners'] ?? []),
             'managers' => $recover ? [] : ($policy['managers'] ?? $legacy),
+            'viewers' => $recover ? [] : ($policy['viewers'] ?? []),
+            'future_viewers' => $recover ? [] : ($policy['future_viewers'] ?? []),
         ];
         $stage = $setup && ($_POST['operation'] ?? '') === $operation ? ($_POST['access_stage'] ?? '') : '';
         if (in_array($stage, ['review', 'edit'], true)) {
             $submitted = isset($_POST['role_form']) ? self::postedGrants() : null;
             if (!self::validPost($operation, $token) || $submitted === null
                 || array_diff(array_merge($submitted['owners'], $submitted['access_owners']), $adminIds)
-                || array_diff($submitted['managers'], $eligibleIds)) {
+                || array_diff(array_merge($submitted['managers'], $submitted['viewers'], $submitted['future_viewers']), $eligibleIds)) {
                 echo '<p role="alert">' . esc_html__('This selection could not be reviewed. Check the current permissions and try again.', 'rrze-appointment') . '</p>';
             } else {
                 $grants = $submitted;
@@ -365,12 +375,12 @@ final class AccessSettings
 
         $ownerMessage = __('Select at least one responsible person.', 'rrze-appointment');
         $hasOwner = array_intersect($adminIds, array_merge($grants['owners'], $grants['access_owners']));
-        $canSelectOwnData = $setup || (is_array($policy) && AccessPolicy::hasBookingGrant($policy, $actor));
+        $ownLevel = $setup ? AccessPolicy::VIEW_AND_CANCEL : (is_array($policy) ? AccessPolicy::bookingLevel($policy, $actor) : AccessPolicy::NO_BOOKINGS);
         $roles = self::roleLabels();
         $noRole = $recover ? __('Do not assign responsibility', 'rrze-appointment') : __('No access', 'rrze-appointment');
         $byPerson = AccessPolicy::rolesByUser($grants);
         $obsolete = array_diff(array_merge($grants['owners'], $grants['access_owners']), $adminIds)
-            || array_diff($grants['managers'], $eligibleIds);
+            || array_diff(array_merge($grants['managers'], $grants['viewers'], $grants['future_viewers']), $eligibleIds);
         if ($setup) {
             echo '<p>' . esc_html__('Choose who will keep access. You can review the list before applying this restriction.', 'rrze-appointment') . '</p>';
             if ($operation === 'setup') {
@@ -383,8 +393,8 @@ final class AccessSettings
             <?php if ($setup) : ?><input type="hidden" name="access_stage" value="review"><?php endif; ?>
             <fieldset data-access-directory>
                 <legend><?php echo esc_html($recover ? __('New responsible people', 'rrze-appointment') : __('Roles on this website', 'rrze-appointment')); ?></legend>
-                <p class="description"><?php esc_html_e('Only website administrators can manage access. Booking access lets a person view and cancel appointments.', 'rrze-appointment'); ?></p>
-                <?php if (!$canSelectOwnData && in_array($actor, $adminIds, true)) : ?>
+                <p class="description"><?php esc_html_e('Only website administrators can manage access. View only includes upcoming and retained past appointments. Both view-only roles can print the appointments they can see.', 'rrze-appointment'); ?></p>
+                <?php if ($ownLevel < AccessPolicy::VIEW_AND_CANCEL && in_array($actor, $adminIds, true)) : ?>
                     <p class="description"><?php esc_html_e('Ask another responsible administrator to grant you access to bookings.', 'rrze-appointment'); ?></p>
                 <?php endif; ?>
                 <div data-access-filter hidden class="rrze-appt-settings__filter">
@@ -396,7 +406,7 @@ final class AccessSettings
                     $role = $byPerson[$id] ?? 'none';
                     $field = 'rrze-appt-' . $operation . '-' . $id;
                     $pinned = $operation === 'setup' && $id === $actor;
-                    $canHaveData = $id !== $actor || $canSelectOwnData;
+                    $maxLevel = $id === $actor ? $ownLevel : AccessPolicy::VIEW_AND_CANCEL;
                     ?>
                     <div data-access-person class="rrze-appt-settings__role">
                         <label for="<?php echo esc_attr($field); ?>"><?php echo esc_html(self::personLabel($user)); ?></label>
@@ -407,12 +417,18 @@ final class AccessSettings
                                     <option value="" selected disabled hidden><?php echo esc_html($noRole); ?></option>
                                 <?php endif; ?>
                                 <option value="none"><?php echo esc_html($noRole); ?></option>
-                                <?php if (!$recover && $canHaveData) : ?>
+                                <?php if (!$recover && $maxLevel >= AccessPolicy::VIEW_UPCOMING) : ?>
+                                    <option value="future_viewers" <?php selected($role, 'future_viewers'); ?>><?php echo esc_html($roles['future_viewers']); ?></option>
+                                <?php endif; ?>
+                                <?php if (!$recover && $maxLevel >= AccessPolicy::VIEW_ALL) : ?>
+                                    <option value="viewers" <?php selected($role, 'viewers'); ?>><?php echo esc_html($roles['viewers']); ?></option>
+                                <?php endif; ?>
+                                <?php if (!$recover && $maxLevel >= AccessPolicy::VIEW_AND_CANCEL) : ?>
                                     <option value="managers" <?php selected($role, 'managers'); ?>><?php echo esc_html($roles['managers']); ?></option>
                                 <?php endif; ?>
                             <?php endif; ?>
                             <?php if (isset($administrators[$key])) : ?>
-                                <?php if ($canHaveData) : ?>
+                                <?php if ($maxLevel >= AccessPolicy::VIEW_AND_CANCEL) : ?>
                                     <option value="owners" <?php selected($role, 'owners'); ?>><?php echo esc_html($roles['owners']); ?></option>
                                 <?php endif; ?>
                                 <option value="access_owners" <?php selected($role, 'access_owners'); ?>><?php echo esc_html($roles['access_owners']); ?></option>
@@ -451,7 +467,7 @@ final class AccessSettings
         <input type="hidden" name="operation" value="<?php echo esc_attr($operation); ?>">
         <input type="hidden" name="policy_token" value="<?php echo esc_attr($token); ?>">
         <input type="hidden" name="destination" value="settings">
-        <input type="hidden" name="role_form" value="2">
+        <input type="hidden" name="role_form" value="3">
         <input type="hidden" name="_wpnonce" value="<?php echo esc_attr(wp_create_nonce(self::nonceAction($operation, $token))); ?>">
         <?php
     }
@@ -462,7 +478,7 @@ final class AccessSettings
      * @param string $operation Local or network setup operation being confirmed.
      * @param string $token Revision of the reviewed grants.
      * @param object[] $users Current site members in display order.
-     * @param array{owners: int[], access_owners: int[], managers: int[]} $grants Proposed roles.
+     * @param array{owners: int[], access_owners: int[], managers: int[], viewers: int[], future_viewers: int[]} $grants Proposed roles.
      * @param int[] $legacy Previously delegated users with appointment access.
      */
     private static function renderPreview(string $operation, string $token, array $users, array $grants, array $legacy): void
@@ -477,7 +493,7 @@ final class AccessSettings
                     $names[$role][] = self::personLabel($user);
                 }
             }
-            if (!in_array($id, $grants['owners'], true) && !in_array($id, $grants['managers'], true)
+            if (AccessPolicy::bookingLevel($grants, $id) === AccessPolicy::NO_BOOKINGS
                 && (user_can($user, 'manage_options') || in_array($id, $legacy, true))) {
                 $names['removed'][] = self::personLabel($user);
             }

@@ -113,7 +113,8 @@ final class PrivateResponses
     {
         // WordPress matches REST routes case-insensitively.
         if (in_array(rtrim(strtolower($request->get_route()), '/'), [
-            '/rrze/v2/appointment/booker', '/rrze/v2/appointment/bookings', '/rrze/v2/appointment/bookings/cancel',
+            '/rrze/v2/appointment/booker', '/rrze/v2/appointment/bookings',
+            '/rrze/v2/appointment/bookings/cancel', '/rrze/v2/appointment/bookings/print',
         ], true)) {
             foreach (self::headers() as $name => $value) {
                 $response->header($name, $value);

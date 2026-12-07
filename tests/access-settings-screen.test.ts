@@ -105,7 +105,7 @@ describe( 'access settings workflow', () => {
 		expect( directory.querySelector( '[name="roles[7]"]' ) ).toBeNull();
 		directory.querySelector< HTMLSelectElement >(
 			'[name="roles[8]"]'
-		)!.value = 'none';
+		)!.value = 'future_viewers';
 		directory.querySelector< HTMLSelectElement >(
 			'[name="roles[9]"]'
 		)!.value = 'owners';
@@ -120,10 +120,12 @@ describe( 'access settings workflow', () => {
 			'User 9 (user9)',
 			'No one',
 			'No one',
-			'User 8 (user8), User 10 (user10)',
+			'No one',
+			'User 8 (user8)',
+			'User 10 (user10)',
 		] );
 		const reviewed = payload( confirmation );
-		expect( reviewed.getAll( 'roles[8]' ) ).toEqual( [] );
+		expect( reviewed.getAll( 'roles[8]' ) ).toEqual( [ 'future_viewers' ] );
 		const edit = render( 'network', payload( confirmation, 'edit' ) );
 		expect(
 			edit.querySelector< HTMLSelectElement >( '[name="roles[9]"]' )!
@@ -133,6 +135,7 @@ describe( 'access settings workflow', () => {
 		expect( result.writes[ 0 ][ 2 ] ).toMatchObject( {
 			owners: [ 9 ],
 			managers: [],
+			future_viewers: [ 8 ],
 		} );
 		expect( result.redirect ).toContain(
 			'options-general.php?page=rrze-appointment-settings&tab=access'
@@ -160,17 +163,19 @@ describe( 'access settings workflow', () => {
 			form.querySelector< HTMLSelectElement >( '[name="roles[8]"]' )!;
 		expect(
 			Array.from( reader.options, ( option ) => option.value )
-		).toEqual( [ 'none', 'managers' ] );
+		).toEqual( [ 'none', 'future_viewers', 'viewers', 'managers' ] );
 		own.value = 'access_owners';
+		reader.value = 'viewers';
 		const review = render( 'local-member', payload( form, 'review' ) );
 		expect( payload( review ).get( 'roles[7]' ) ).toBe( 'access_owners' );
 		expect( review.action ).toContain( 'options-general.php?' );
 		const saved = request( 'local-member', payload( review ) );
 		expect( saved.writes[ 0 ][ 2 ] ).toMatchObject( {
-			version: 2,
+			version: 3,
 			owners: [],
 			access_owners: [ 7 ],
-			managers: [ 8 ],
+			managers: [],
+			viewers: [ 8 ],
 		} );
 	} );
 

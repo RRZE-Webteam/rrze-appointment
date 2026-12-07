@@ -29,7 +29,61 @@ switch ($scenario) {
     case 'policy-off-manager': $options[1][BackendSsoAccess::OPTION_NAME] = '0'; $user = 8; break;
     case 'policy-editor-owner': $caps['manage_options'] = false; break;
 }
-if (str_starts_with($scenario, 'policy-split-')) {
+if (str_starts_with($scenario, 'policy-reader-')) {
+    $name = substr($scenario, strlen('policy-reader-'));
+    $options[1][$key] = ['version' => 3, 'restricted' => true, 'revision' => 3, 'owners' => [9],
+        'access_owners' => [], 'managers' => [], 'viewers' => [8], 'future_viewers' => [7]];
+    $readerGrants = ['viewers' => [8], 'future_viewers' => [7]];
+    $token = AccessPolicy::token();
+    switch ($name) {
+        case 'unchanged':
+            $user = 9;
+            $attributes = ['uid' => ['bob']];
+            $result = AccessPolicy::change('save', [9], [], $token, [], $readerGrants);
+            break;
+        case 'recover':
+            $user = 10;
+            $super = true;
+            $result = AccessPolicy::change('recover', [], [], $token, [10], ['viewers' => [], 'future_viewers' => []]);
+            break;
+        case 'older-form':
+            $user = 9;
+            $attributes = ['uid' => ['bob']];
+            $result = AccessPolicy::change('save', [9], [], $token, []);
+            break;
+        case 'self-history':
+        case 'self-cancel':
+        case 'self-recover':
+            $super = true;
+            if ($name === 'self-recover') {
+                $result = AccessPolicy::change('recover', [7], [], $token, [], $readerGrants);
+            } else {
+                $readerGrants['future_viewers'] = [];
+                $readerGrants['viewers'] = $name === 'self-history' ? [7, 8] : [8];
+                $result = AccessPolicy::change('network_save', [9], $name === 'self-cancel' ? [7] : [], $token, [], $readerGrants);
+            }
+            break;
+        case 'self-first-read':
+            $options[1][$key]['access_owners'] = [7];
+            $options[1][$key]['future_viewers'] = [];
+            $result = AccessPolicy::change('save', [9], [], AccessPolicy::token(), [], $readerGrants);
+            break;
+        case 'overlap':
+            $options[1][$key]['viewers'][] = 7;
+            $result = AppointmentPermissions::dataAccess();
+            break;
+        case 'missing':
+            unset($options[1][$key]['viewers']);
+            $result = AppointmentPermissions::dataAccess();
+            break;
+        case 'revoked':
+            $options[1][BackendSsoAccess::OPTION_NAME] = '0';
+            $demoted = [7];
+            $result = AppointmentPermissions::dataAccess();
+            break;
+        default: throw new RuntimeException('Unknown read-only access scenario.');
+    }
+} elseif (str_starts_with($scenario, 'policy-split-')) {
     $options[1][$key] = ['version' => 2, 'restricted' => true, 'revision' => 2, 'owners' => [],
         'access_owners' => [7], 'managers' => [8]];
     $name = substr($scenario, strlen('policy-split-'));

@@ -64,7 +64,11 @@ final class BookingsPage
         return 'data:image/svg+xml;base64,' . base64_encode($svg);
     }
 
-    /** Loads the React application only for authorized appointment managers. */
+    /**
+     * Loads the management app for authorized readers and supplies its site-local REST URLs.
+     *
+     * @param string $hook Current WordPress administration screen.
+     */
     public function enqueueAssets(string $hook): void
     {
         if ($hook !== self::screenHook() || !AppointmentPermissions::currentUserCanManage()
@@ -99,7 +103,9 @@ final class BookingsPage
             'rrze-appointment-admin-bookings',
             'window.rrzeAppointmentAdmin = ' . wp_json_encode([
                 'url' => rest_url(AdminBookingsController::REST_NAMESPACE . AdminBookingsController::ROUTE),
+                'printUrl' => rest_url(AdminBookingsController::REST_NAMESPACE . AdminBookingsController::ROUTE . '/print'),
                 'cancelUrl' => rest_url(AdminBookingsController::REST_NAMESPACE . AdminBookingsController::ROUTE . '/cancel'),
+                'canViewPast' => AppointmentPermissions::canViewPast(),
                 'nonce' => wp_create_nonce('wp_rest'),
                 'loginUrl' => BackendSsoSettings::loginUrl(),
                 'dashboardUrl' => admin_url(),

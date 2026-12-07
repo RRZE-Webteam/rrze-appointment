@@ -6,12 +6,19 @@ import {
 	type View,
 } from '@wordpress/dataviews/wp';
 import { Button, Notice, Spinner } from '@wordpress/components';
-import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { calendar, Icon, notAllowed, search, update } from '@wordpress/icons';
 import { loadBookings, isAccessError, requestErrorMessage } from './api';
 import { AccessErrorCard } from './access-error-card';
 import { CancelBookingModal } from './cancel-booking-modal';
+import { PrintBookingsModal } from './print-bookings-modal';
 import type {
 	AdminBooking,
 	AdminConfig,
@@ -38,6 +45,49 @@ function initialView( mode: BookingView ): View {
 }
 
 /**
+ * Expires a future-only list when its earliest appointment ends, including after tab suspension.
+ *
+ * @param deadline Browser timestamp in milliseconds for the next visibility change.
+ * @param signal   Signal that invalidates this generation of the list.
+ * @param onExpire Removes the expired display and starts a fresh request.
+ */
+function expireListAt(
+	deadline: number,
+	signal: AbortSignal,
+	onExpire: () => void
+): void {
+	let timer: number;
+	/** Limits long waits to the browser's signed 32-bit timeout range. */
+	function checkDeadline() {
+		window.clearTimeout( timer );
+		if ( signal.aborted ) {
+			return;
+		}
+		const remaining = deadline - Date.now();
+		if ( remaining <= 0 ) {
+			onExpire();
+			return;
+		}
+		timer = window.setTimeout(
+			checkDeadline,
+			Math.min( remaining, 2_147_483_647 )
+		);
+	}
+	document.addEventListener( 'visibilitychange', checkDeadline );
+	window.addEventListener( 'pageshow', checkDeadline );
+	signal.addEventListener(
+		'abort',
+		() => {
+			window.clearTimeout( timer );
+			document.removeEventListener( 'visibilitychange', checkDeadline );
+			window.removeEventListener( 'pageshow', checkDeadline );
+		},
+		{ once: true }
+	);
+	checkDeadline();
+}
+
+/**
  * Renders the searchable appointment overview and its cancellation workflow.
  *
  * @param root0        Component properties.
@@ -47,7 +97,9 @@ function initialView( mode: BookingView ): View {
 export function BookingsApp( { config }: { config: AdminConfig } ) {
 	const query = new URLSearchParams( window.location.search );
 	const [ mode, setMode ] = useState< BookingView >(
-		query.get( 'view' ) === 'past' ? 'past' : 'current'
+		config.canViewPast && query.get( 'view' ) === 'past'
+			? 'past'
+			: 'current'
 	);
 	const [ view, setView ] = useState< View >( () => initialView( mode ) );
 	const [ response, setResponse ] = useState< BookingsResponse | null >(
@@ -62,9 +114,26 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 	const accessBlocked = useRef( false );
 	const [ notice, setNotice ] = useState( '' );
 	const [ revision, setRevision ] = useState( 0 );
+	const [ printOpen, setPrintOpen ] = useState( false );
 	const [ selectedBooking, setSelectedBooking ] =
 		useState< AdminBooking | null >( null );
 	const feedbackRef = useRef< HTMLDivElement >( null );
+
+	/** Revokes the display and prevents late requests from restoring any booking data. */
+	const denyAccess = useCallback( ( requestError: unknown ) => {
+		accessBlocked.current = true;
+		requestGeneration.current++;
+		pendingRequest.current?.abort();
+		setSelectedBooking( null );
+		setPrintOpen( false );
+		setResponse( null );
+		setHasPastView( false );
+		setView( initialView( 'current' ) );
+		setNotice( '' );
+		setError( '' );
+		setLoading( false );
+		setAccessError( requestError );
+	}, [] );
 
 	useEffect( () => {
 		if ( notice || error ) {
@@ -74,6 +143,7 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 
 	useEffect( () => {
 		const controller = new AbortController();
+		const requestStarted = Date.now();
 		pendingRequest.current = controller;
 		const generation = ++requestGeneration.current;
 		setResponse( null );
@@ -97,6 +167,20 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 					return;
 				}
 				setResponse( result );
+				const lifetime = result.expiresInSeconds ?? 0;
+				if ( lifetime > 0 ) {
+					expireListAt(
+						requestStarted + lifetime * 1000,
+						controller.signal,
+						() => {
+							controller.abort();
+							setPrintOpen( false );
+							setResponse( null );
+							setLoading( true );
+							setRevision( ( value ) => value + 1 );
+						}
+					);
+				}
 			} )
 			.catch( ( requestError: unknown ) => {
 				if (
@@ -121,7 +205,7 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 				}
 			} );
 		return () => controller.abort();
-	}, [ config, mode, revision ] );
+	}, [ config, denyAccess, mode, revision ] );
 
 	const fields = useMemo< Field< AdminBooking >[] >( () => {
 		const result: Field< AdminBooking >[] = [
@@ -287,7 +371,7 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 		);
 	}, [ mode, response ] );
 	const actions: Action< AdminBooking >[] =
-		mode === 'past'
+		mode === 'past' || ! response?.canCancel
 			? []
 			: [
 					{
@@ -331,21 +415,6 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 		} ) );
 	}
 
-	/** Revokes the display and prevents late requests from restoring any booking data. */
-	function denyAccess( requestError: unknown ) {
-		accessBlocked.current = true;
-		requestGeneration.current++;
-		pendingRequest.current?.abort();
-		setSelectedBooking( null );
-		setResponse( null );
-		setHasPastView( false );
-		setView( initialView( mode ) );
-		setNotice( '' );
-		setError( '' );
-		setLoading( false );
-		setAccessError( requestError );
-	}
-
 	if ( accessError ) {
 		return <AccessErrorCard error={ accessError } config={ config } />;
 	}
@@ -353,10 +422,12 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 	return (
 		<>
 			<p className="rrze-appointment-admin__intro">
-				{ __(
-					'All bookings at a glance. Find appointments and manage cancellations.',
-					'rrze-appointment'
-				) }
+				{ response?.canCancel
+					? __(
+							'All bookings at a glance. Find appointments and manage cancellations.',
+							'rrze-appointment'
+					  )
+					: __( 'Find and print appointments.', 'rrze-appointment' ) }
 			</p>
 			<div className="rrze-appointment-admin__toolbar">
 				<div
@@ -389,14 +460,23 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 						</Button>
 					) }
 				</div>
-				<Button
-					icon={ update }
-					variant="secondary"
-					disabled={ loading }
-					onClick={ () => setRevision( ( value ) => value + 1 ) }
-				>
-					{ __( 'Refresh', 'rrze-appointment' ) }
-				</Button>
+				<div className="rrze-appointment-admin__toolbar-actions">
+					<Button
+						variant="secondary"
+						disabled={ ! response || loading }
+						onClick={ () => setPrintOpen( true ) }
+					>
+						{ __( 'Print appointments', 'rrze-appointment' ) }
+					</Button>
+					<Button
+						icon={ update }
+						variant="secondary"
+						disabled={ loading }
+						onClick={ () => setRevision( ( value ) => value + 1 ) }
+					>
+						{ __( 'Refresh', 'rrze-appointment' ) }
+					</Button>
+				</div>
 			</div>
 			<p className="description rrze-appointment-admin__description">
 				{ mode === 'past'
@@ -536,14 +616,24 @@ export function BookingsApp( { config }: { config: AdminConfig } ) {
 					</div>
 				</>
 			) }
-			{ selectedBooking && response && (
+			{ printOpen && response && (
+				<PrintBookingsModal
+					config={ config }
+					hasPastView={ response.hasPastView }
+					onClose={ () => setPrintOpen( false ) }
+					onAccessError={ denyAccess }
+				/>
+			) }
+			{ selectedBooking && response?.canCancel && (
 				<CancelBookingModal
 					booking={ selectedBooking }
 					config={ config }
 					showReason={ response.cancellationReasonEnabled }
 					onClose={ () => setSelectedBooking( null ) }
 					onSuccess={ ( message ) => {
-						if ( accessBlocked.current ) return;
+						if ( accessBlocked.current ) {
+							return;
+						}
 						setSelectedBooking( null );
 						setNotice( message );
 						setView( ( current ) => ( { ...current, page: 1 } ) );

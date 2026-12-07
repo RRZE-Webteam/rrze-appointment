@@ -478,8 +478,8 @@ final class SettingsPage
             return empty(PluginSettings::get('appointment_manager_user_ids'))
                 ? __('Administrators', 'rrze-appointment') : __('Administrators and additional people', 'rrze-appointment');
         }
-        foreach (array_merge($policy['owners'], $policy['managers']) as $id) {
-            if (AccessPolicy::hasBookingGrant($policy, $id)) {
+        foreach (array_merge($policy['owners'], $policy['managers'], $policy['viewers'], $policy['future_viewers']) as $id) {
+            if (AccessPolicy::bookingLevel($policy, $id) >= AccessPolicy::VIEW_UPCOMING) {
                 return __('Only selected people', 'rrze-appointment');
             }
         }
@@ -494,7 +494,7 @@ final class SettingsPage
             <h2 id="rrze-appt-summary-title"><?php esc_html_e('Access to appointment management', 'rrze-appointment'); ?></h2>
             <dl>
                 <div>
-                    <dt><?php esc_html_e('Who can view and cancel appointments?', 'rrze-appointment'); ?></dt>
+                    <dt><?php esc_html_e('Who can view appointments?', 'rrze-appointment'); ?></dt>
                     <dd><?php echo esc_html(self::bookingAudience()); ?></dd>
                 </div>
                 <div>

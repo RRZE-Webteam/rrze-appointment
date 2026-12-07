@@ -105,7 +105,7 @@ namespace {
     PrivateResponses::protectRequest();
     $result['ajaxHeaders'] = $GLOBALS['headers'];
     $rest = [];
-    foreach (['/rrze/v2/appointment/bookings', '/rrze/v2/appointment/bookings/cancel', '/rrze/v2/appointment/booker', '/RRZE/v2/Appointment/BOOKINGS/', '/unrelated/v1/public'] as $route) {
+    foreach (['/rrze/v2/appointment/bookings', '/rrze/v2/appointment/bookings/cancel', '/rrze/v2/appointment/bookings/print', '/rrze/v2/appointment/booker', '/RRZE/v2/Appointment/BOOKINGS/', '/unrelated/v1/public'] as $route) {
         foreach ([200, 401, 403, 500, 503] as $status) {
             $response = new class($status) {
                 public array $headers = [];

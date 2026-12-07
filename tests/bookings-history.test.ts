@@ -10,12 +10,26 @@ type Booking = {
 	admin_anonymized: boolean;
 };
 
+type PrintRow = {
+	title: string;
+	personName: string;
+	bookerName: string;
+	hostKey: string;
+};
+
+/**
+ * Runs a complete management request against real controllers and isolated booking storage.
+ *
+ * @param scenario Synthetic request, permission and database configuration.
+ * @return Response, observed side effects and registered routes.
+ */
 function runScenario( scenario: Record< string, unknown > = {} ): {
 	html: string;
 	bookings: Booking[];
 	storedSlots: string[];
 	cancelTokens: string[];
 	writes: number;
+	apiReads: number;
 	api: {
 		status?: number;
 		headers?: Record< string, string >;
@@ -175,7 +189,8 @@ describe( 'authenticated booking administration API', () => {
 			] )
 		).toEqual( [
 			[ '/bookings', 'GET', 'allowRequest' ],
-			[ '/bookings/cancel', 'POST', 'allowRequest' ],
+			[ '/bookings/cancel', 'POST', 'allowCancellation' ],
+			[ '/bookings/print', 'GET', 'allowRequest' ],
 		] );
 		expect( routes[ 1 ].args ).toMatchObject( {
 			slot: { type: 'string', required: true },
@@ -207,6 +222,36 @@ describe( 'authenticated booking administration API', () => {
 			hasPastView: false,
 		} );
 		expect( api.data.items ).toHaveLength( 3 );
+	} );
+
+	it( 'expires the future-only view when the first overlapping appointment ends', () => {
+		const booked = {
+			'2026-08-20 11:30-12:45': { title: 'Long appointment' },
+			'2026-08-20 11:50-12:15': { title: 'Short appointment' },
+			'2026-08-20 10:00-11:00': { title: 'Already ended' },
+		};
+		const future = { userId: 7, role: 'future_viewers', booked };
+		const current = runScenario( {
+			...future,
+			now: '2026-08-20 12:14:59.750',
+		} ).api.data;
+		expect( current.items.map( ( row: Booking ) => row.title ) ).toEqual( [
+			'Long appointment',
+			'Short appointment',
+		] );
+		expect( current.expiresInSeconds ).toBe( 0.25 );
+		const refreshed = runScenario( {
+			...future,
+			now: '2026-08-20 12:15:00',
+		} ).api.data;
+		expect( refreshed.items ).toHaveLength( 1 );
+		expect( refreshed.expiresInSeconds ).toBe( 30 * 60 );
+		expect(
+			runScenario( { ...future, now: '2026-08-20 12:45:00' } ).api.data
+		).not.toHaveProperty( 'expiresInSeconds' );
+		expect(
+			runScenario( { ...future, role: 'viewers' } ).api.data
+		).not.toHaveProperty( 'expiresInSeconds' );
 	} );
 
 	it( 'keeps the appointment title visible while excluding sensitive personal data and internal metadata', () => {
@@ -310,5 +355,239 @@ describe( 'authenticated booking administration API', () => {
 		expect( result.cancelTokens ).toContain( 'old-structured' );
 		expect( result.clearedHooks ).toEqual( [] );
 		expect( result.mails ).toEqual( [] );
+	} );
+} );
+
+describe( 'authorized print data', () => {
+	it.each( [
+		[ 'today', undefined, 3 ],
+		[ 'days', 1, 3 ],
+		[ 'days', 3, 3 ],
+		[ 'days', 4, 4 ],
+		[ 'days', Number.MAX_SAFE_INTEGER, 4 ],
+		[ 'current', undefined, 3 ],
+		[ 'past', undefined, 4 ],
+		[ 'all', undefined, 7 ],
+	] )(
+		'returns retained rows for period %s and day count %s',
+		( period, days, count ) => {
+			const result = runScenario( {
+				print: true,
+				params: { period, days },
+			} );
+			expect( result.api.status ).toBe( 200 );
+			expect( result.api.data.items ).toHaveLength( count );
+			expect( result.api.headers?.[ 'Cache-Control' ] ).toContain(
+				'no-store'
+			);
+			expect( JSON.stringify( result.api ) ).not.toContain(
+				'Expired appointment'
+			);
+			expect( result.writes ).toBe( 0 );
+		}
+	);
+
+	it( 'counts site calendar days across a daylight-saving transition', () => {
+		const result = runScenario( {
+			print: true,
+			now: '2026-03-28 23:30:00',
+			params: { period: 'days', days: 2 },
+			booked: {
+				'2026-03-29 23:00-23:30': { title: 'Sunday night' },
+				'2026-03-30 00:00-00:30': { title: 'Monday morning' },
+			},
+		} );
+		expect(
+			result.api.data.items.map( ( row: PrintRow ) => row.title )
+		).toEqual( [ 'Sunday night' ] );
+	} );
+
+	it( 'returns every booking when the selected period spans multiple table pages', () => {
+		const booked = Object.fromEntries(
+			Array.from( { length: 31 }, ( _, index ) => [
+				`2026-12-${ String( index + 1 ).padStart(
+					2,
+					'0'
+				) } 10:00-10:45`,
+				{ title: `Office hour ${ index + 1 }` },
+			] )
+		);
+		const result = runScenario( {
+			print: true,
+			booked,
+			params: { period: 'current' },
+		} );
+		expect( result.api.data.items ).toHaveLength( 31 );
+		expect( result.api.data.items[ 30 ].title ).toBe( 'Office hour 31' );
+	} );
+
+	it.each( [ 'viewers', 'future_viewers' ] )(
+		'protects cancellations and respects read range for %s',
+		( role ) => {
+			const access = { role, userId: 7 };
+			const canViewPast = role === 'viewers';
+			const current = runScenario( access );
+			expect( current.api.data ).toMatchObject( {
+				canCancel: false,
+				hasPastView: canViewPast,
+			} );
+			expect( current.html ).toContain( 'id="rrze-appointment-admin"' );
+			const cancel = runScenario( {
+				...access,
+				cancel: true,
+				params: { slot: '2026-08-20 12:30-13:00' },
+			} );
+			expect( cancel.api.data.status ).toBe( 403 );
+			expect( cancel.apiReads ).toBe( 0 );
+			expect( cancel.mails ).toHaveLength( 0 );
+			expect( cancel.writes ).toBe( 0 );
+
+			for ( const query of [
+				{ params: { view: 'past' } },
+				{ print: true, params: { period: 'past' } },
+				{ print: true, params: { period: 'all' } },
+			] ) {
+				const result = runScenario( { ...access, ...query } );
+				if ( canViewPast ) {
+					expect( result.api.status ).toBe( 200 );
+				} else {
+					expect( result.api.data.status ).toBe( 403 );
+					expect( result.apiReads ).toBe( 0 );
+				}
+			}
+			for ( const params of [
+				{ period: 'today' },
+				{ period: 'days', days: 1 },
+			] ) {
+				const result = runScenario( {
+					...access,
+					print: true,
+					params,
+				} );
+				expect(
+					result.api.data.items.map( ( row: PrintRow ) => row.title )
+				).toEqual(
+					canViewPast
+						? [
+								'Just ended appointment',
+								'Ongoing appointment',
+								'Upcoming appointment',
+						  ]
+						: [ 'Ongoing appointment', 'Upcoming appointment' ]
+				);
+			}
+		}
+	);
+
+	it( 'excludes historical rows from all periods at zero retention', () => {
+		for ( const [ period, count ] of [
+			[ 'today', 2 ],
+			[ 'past', 0 ],
+			[ 'all', 3 ],
+		] ) {
+			const result = runScenario( {
+				retention: 0,
+				print: true,
+				params: { period },
+			} );
+			expect( result.api.data.hasPastView ).toBe( false );
+			expect( result.api.data.items ).toHaveLength( Number( count ) );
+		}
+	} );
+
+	it.each( [
+		{ period: 'invalid' },
+		{ period: 'days' },
+		{ period: 'days', days: 0 },
+		{ period: 'days', days: 1.5 },
+		{ period: 'past', days: 2 },
+	] )(
+		'rejects invalid period parameters before reading bookings: %j',
+		( params ) => {
+			const result = runScenario( { print: true, params } );
+			expect( result.api.data.status ).toBe( 400 );
+			expect( result.apiReads ).toBe( 0 );
+		}
+	);
+
+	it.each( [ { nonce: 'expired' }, { canManage: false, userId: 10 } ] )(
+		'checks the session and grant before printing: %j',
+		( access ) => {
+			const result = runScenario( {
+				...access,
+				print: true,
+				params: { period: 'all' },
+			} );
+			expect( result.api.data.status ).toBe( 403 );
+			expect( result.apiReads ).toBe( 0 );
+		}
+	);
+
+	it( 'groups identical host identities without exposing addresses and masks private records', () => {
+		const manual = {
+			person_name: 'Same Name',
+			person_email: 'first@example.test',
+			booker_name: 'Student',
+			booker_email: 'student@example.test',
+		};
+		const booked = {
+			'2026-08-21 09:00-09:20': manual,
+			'2026-08-21 09:20-09:40': {
+				...manual,
+				person_email: 'second@example.test',
+			},
+			'2026-08-21 09:40-10:00': manual,
+			'2026-08-21 10:00-10:20': { ...manual, person_id: 1 },
+			'2026-08-21 10:20-10:40': { ...manual, person_id: 2 },
+			'2026-08-21 10:40-11:00': { ...manual, admin_anonymized: true },
+			'2026-08-21 11:00-11:20': {
+				person_email: 'fallback@example.test',
+				booker_name: 'booker@example.test',
+			},
+		};
+		const result = runScenario( {
+			print: true,
+			booked,
+			params: { period: 'all' },
+		} );
+		const rows: PrintRow[] = result.api.data.items;
+		expect( Object.keys( rows[ 0 ] ).sort() ).toEqual(
+			[
+				'date',
+				'dateLabel',
+				'time',
+				'title',
+				'personName',
+				'bookerName',
+				'hostKey',
+			].sort()
+		);
+		expect(
+			new Set( rows.slice( 0, 5 ).map( ( row ) => row.hostKey ) ).size
+		).toBe( 4 );
+		expect( rows[ 0 ].hostKey ).toBe( rows[ 2 ].hostKey );
+		expect( rows[ 0 ].bookerName ).toBe( 'Student' );
+		expect( JSON.stringify( rows ) ).not.toContain( '@' );
+		for ( const row of rows.slice( 5 ) ) {
+			expect( row ).toMatchObject( {
+				personName: '',
+				bookerName: '',
+				hostKey: '',
+			} );
+		}
+		const sensitive = runScenario( {
+			print: true,
+			booked,
+			sensitive: true,
+			params: { period: 'all' },
+		} );
+		expect( sensitive.api.data.sensitiveMode ).toBe( true );
+		for ( const row of sensitive.api.data.items ) {
+			expect( row ).toMatchObject( {
+				personName: '',
+				bookerName: '',
+				hostKey: '',
+			} );
+		}
 	} );
 } );

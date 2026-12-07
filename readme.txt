@@ -4,7 +4,7 @@ Tags: appointments, calendar, booking
 Requires at least: 6.8
 Tested up to: 7.1.4
 Requires PHP: 8.2
-Stable tag: 2.5.3
+Stable tag: 2.5.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Plugin URI: https://github.com/RRZE-Webteam/rrze-appointment
@@ -31,7 +31,8 @@ RRZE Appointment lets you manage appointments and office hours directly in WordP
 * Configurable automatic deletion of completed booking data
 * Notifications when an earlier slot becomes available
 * Integration of person data from FAUdir
-* User-friendly booking management
+* Booking management with view-only roles for all retained bookings or upcoming and ongoing appointments
+* Browser printing by date range and host, grouped by day and office hour
 * Flexible customization options
 * Consistent with the FAU corporate design
 * Templates for customizing email notifications

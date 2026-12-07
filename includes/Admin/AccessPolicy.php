@@ -11,13 +11,17 @@ defined('ABSPATH') || exit;
 final class AccessPolicy
 {
     public const OPTION_NAME = 'rrze_appointment_access_policy';
+    public const NO_BOOKINGS = 0;
+    public const VIEW_UPCOMING = 1;
+    public const VIEW_ALL = 2;
+    public const VIEW_AND_CANCEL = 3;
 
     /**
      * Reads the site's grants and their revision for use in access checks.
      *
      * @return array{
-     *     version: 1|2, restricted: true, revision: positive-int,
-     *     owners: int[], managers: int[], access_owners: int[]
+     *     version: 1|2|3, restricted: true, revision: positive-int,
+     *     owners: int[], managers: int[], access_owners: int[], viewers: int[], future_viewers: int[]
      * }|\WP_Error|null Valid grants, null for an unconfigured site, or a WP_Error for unreadable or malformed grants.
      */
     public static function read(): array|\WP_Error|null
@@ -39,7 +43,7 @@ final class AccessPolicy
      */
     private static function validate(mixed $value): array|\WP_Error
     {
-        if (!is_array($value) || !in_array($value['version'] ?? null, [1, 2], true)
+        if (!is_array($value) || !in_array($value['version'] ?? null, [1, 2, 3], true)
             || ($value['restricted'] ?? null) !== true
             || !is_int($value['revision'] ?? null) || $value['revision'] < 1
             || !is_array($value['owners'] ?? null)
@@ -48,10 +52,13 @@ final class AccessPolicy
         }
         $legacy = $value['version'] === 1;
         $accessOwners = $legacy ? [] : ($value['access_owners'] ?? null);
-        if (!is_array($accessOwners) || (!$value['owners'] && !$accessOwners)) {
+        $value['viewers'] = $value['version'] === 3 ? ($value['viewers'] ?? null) : [];
+        $value['future_viewers'] = $value['version'] === 3 ? ($value['future_viewers'] ?? null) : [];
+        if (!is_array($accessOwners) || (!$value['owners'] && !$accessOwners)
+            || !is_array($value['viewers']) || !is_array($value['future_viewers'])) {
             return self::unavailable();
         }
-        $ids = array_merge($value['owners'], $value['managers'], $accessOwners);
+        $ids = array_merge($value['owners'], $value['managers'], $accessOwners, $value['viewers'], $value['future_viewers']);
         foreach ($ids as $id) {
             if (!is_int($id) || $id < 1) {
                 return self::unavailable();
@@ -118,15 +125,33 @@ final class AccessPolicy
     }
 
     /**
-     * Checks booking rights in a configured policy before the separate SSO check.
+     * Returns the broadest booking permission still allowed by the member's current site capabilities.
+     *
+     * @param array $policy Valid policy from read().
+     * @param int $id Site member requesting access.
+     */
+    public static function bookingLevel(array $policy, int $id): int
+    {
+        if (in_array($id, $policy['owners'], true) && self::eligibleOwner($id)) {
+            return self::VIEW_AND_CANCEL;
+        }
+        foreach (['managers' => self::VIEW_AND_CANCEL, 'viewers' => self::VIEW_ALL, 'future_viewers' => self::VIEW_UPCOMING] as $role => $level) {
+            if (in_array($id, $policy[$role] ?? [], true)) {
+                return self::eligible($id) ? $level : self::NO_BOOKINGS;
+            }
+        }
+        return self::NO_BOOKINGS;
+    }
+
+    /**
+     * Checks the original combined view-and-cancel grant before the separate SSO check.
      *
      * @param array $policy Valid policy from read().
      * @param int $id Site member requesting access.
      */
     public static function hasBookingGrant(array $policy, int $id): bool
     {
-        return (in_array($id, $policy['owners'], true) && self::eligibleOwner($id))
-            || (in_array($id, $policy['managers'], true) && self::eligible($id));
+        return self::bookingLevel($policy, $id) === self::VIEW_AND_CANCEL;
     }
 
     /** Returns whether the acting account may reassign responsibility on an already restricted site. */
@@ -190,19 +215,20 @@ final class AccessPolicy
      * @param array $managers Submitted ordinary manager IDs.
      * @param string $token Observed policy token, bound into the form nonce.
      * @param array|null $accessOwners Submitted responsible administrators without booking access.
-     *                                Null denotes a 2.5.0 submission which cannot describe the new role.
+     *                                Null denotes an older submission which cannot describe this role.
+     * @param array{viewers: array, future_viewers: array}|null $readerGrants Submitted read-only roles, null for older forms.
      * @return true|\WP_Error True when the requested site-local grants are in effect.
      */
-    public static function change(string $operation, array $owners, array $managers, string $token, ?array $accessOwners = null): true|\WP_Error
+    public static function change(string $operation, array $owners, array $managers, string $token, ?array $accessOwners = null, ?array $readerGrants = null): true|\WP_Error
     {
-        return self::locked(static function (OptionDatabase $database) use ($operation, $owners, $managers, $token, $accessOwners) {
+        return self::locked(static function (OptionDatabase $database) use ($operation, $owners, $managers, $token, $accessOwners, $readerGrants) {
             $policy = self::read();
             $access = self::authorizeChange($operation, $policy);
             if (is_wp_error($access)) {
                 return $access;
             }
-            $legacyForm = $accessOwners === null;
-            if (!hash_equals(self::token(), $token) || ($legacyForm && is_array($policy) && $policy['version'] === 2)) {
+            $formVersion = $readerGrants !== null ? 3 : ($accessOwners !== null ? 2 : 1);
+            if (!hash_equals(self::token(), $token) || (is_array($policy) && $policy['version'] > $formVersion)) {
                 return self::conflict();
             }
             $owners = self::submittedIds($owners, true);
@@ -210,34 +236,45 @@ final class AccessPolicy
             if (is_wp_error($owners) || is_wp_error($accessOwners) || array_intersect($owners, $accessOwners)) {
                 return self::invalidOwners();
             }
-            if ($operation === 'recover') {
-                $managers = is_array($policy) ? $policy['managers'] : [];
-            } else {
-                $managers = self::submittedIds($managers);
-            }
-            if (is_wp_error($managers)) {
-                return $managers;
+            $ordinary = ['managers' => $managers, 'viewers' => $readerGrants['viewers'] ?? [], 'future_viewers' => $readerGrants['future_viewers'] ?? []];
+            $assigned = array_merge($owners, $accessOwners);
+            foreach ($ordinary as $role => $selection) {
+                // Recovery only reassigns responsibility, preserving every other grant in its original role.
+                $ids = $operation === 'recover' ? (is_array($policy) ? $policy[$role] : []) : self::submittedIds($selection);
+                if (is_wp_error($ids)) {
+                    return $ids;
+                }
+                if ($formVersion === 3 && $operation !== 'recover' && array_intersect($ids, $assigned)) {
+                    return self::invalidUsers();
+                }
+                $ordinary[$role] = array_values(array_diff($ids, $assigned));
+                $assigned = array_merge($assigned, $ordinary[$role]);
             }
             $actor = get_current_user_id();
-            if ($operation === 'setup' && $legacyForm) {
+            if ($operation === 'setup' && $formVersion === 1) {
                 $owners[] = $actor;
                 $owners = array_values(array_unique($owners));
+                $ordinary['managers'] = array_values(array_diff($ordinary['managers'], [$actor]));
             }
             if ((!$owners && !$accessOwners)
                 || ($operation === 'setup' && !in_array($actor, $owners, true) && !in_array($actor, $accessOwners, true))) {
                 return new \WP_Error('rrze_appointment_owner_required',
                     __('Select at least one responsible person.', 'rrze-appointment'), ['status' => 400]);
             }
-            $managers = array_values(array_diff($managers, $owners, $accessOwners));
-            if ($policy !== null && (in_array($actor, $owners, true) || in_array($actor, $managers, true))
-                && !(is_array($policy) && self::hasBookingGrant($policy, $actor))) {
+            $next = ['version' => min(2, $formVersion), 'restricted' => true, 'revision' => is_array($policy) ? $policy['revision'] + 1 : 1,
+                'owners' => $owners, 'managers' => $ordinary['managers']];
+            if ($formVersion >= 2) {
+                $next['access_owners'] = $accessOwners;
+            }
+            if ($ordinary['viewers'] || $ordinary['future_viewers'] || (is_array($policy) && $policy['version'] === 3)) {
+                $next['version'] = 3;
+                $next['viewers'] = $ordinary['viewers'];
+                $next['future_viewers'] = $ordinary['future_viewers'];
+            }
+            $previousLevel = is_array($policy) ? self::bookingLevel($policy, $actor) : self::NO_BOOKINGS;
+            if ($policy !== null && self::bookingLevel($next, $actor) > $previousLevel) {
                 return new \WP_Error('rrze_appointment_self_grant_forbidden',
                     __('Ask another responsible administrator to grant you access to bookings.', 'rrze-appointment'), ['status' => 403]);
-            }
-            $next = ['version' => $legacyForm ? 1 : 2, 'restricted' => true, 'revision' => is_array($policy) ? $policy['revision'] + 1 : 1,
-                'owners' => $owners, 'managers' => $managers];
-            if (!$legacyForm) {
-                $next['access_owners'] = $accessOwners;
             }
             if (is_array($policy)) {
                 if ($policy['version'] === 1 && $operation !== 'recover') {
@@ -257,14 +294,16 @@ final class AccessPolicy
     /**
      * Maps grants to the role displayed for each user. A version 1 owner with a manager grant has one owner row.
      *
-     * @param array{owners: int[], managers: int[], access_owners?: int[]} $policy Current or proposed grants.
+     * @param array{owners: int[], managers: int[], access_owners?: int[], viewers?: int[], future_viewers?: int[]} $policy Current or proposed grants.
      * @return array<int, string> Form role keyed by user ID.
      */
     public static function rolesByUser(array $policy): array
     {
         return array_fill_keys($policy['owners'], 'owners')
             + array_fill_keys($policy['access_owners'] ?? [], 'access_owners')
-            + array_fill_keys($policy['managers'], 'managers');
+            + array_fill_keys($policy['managers'], 'managers')
+            + array_fill_keys($policy['viewers'] ?? [], 'viewers')
+            + array_fill_keys($policy['future_viewers'] ?? [], 'future_viewers');
     }
 
     /**

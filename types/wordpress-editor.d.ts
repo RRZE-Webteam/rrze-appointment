@@ -181,6 +181,8 @@ declare module "@wordpress/components" {
   }
 
   interface SelectControlProps extends BaseControlProps {
+    __next40pxDefaultSize?: boolean;
+    disabled?: boolean;
     value: string;
     options: SelectOption[];
     onChange: (value: string) => void;
@@ -191,6 +193,7 @@ declare module "@wordpress/components" {
     disabled?: boolean;
     maxLength?: number;
     min?: string;
+    required?: boolean;
     placeholder?: string;
     rows?: number;
     value: string;

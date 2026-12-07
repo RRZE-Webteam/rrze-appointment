@@ -19,6 +19,34 @@ function scenario( name: string ) {
 const key = 'rrze_appointment_access_policy';
 
 describe( 'explicit appointment access policy', () => {
+	it( 'keeps read-only grants through recovery and an unchanged save', () => {
+		const recovery = scenario( 'reader-recover' );
+		expect( recovery.result ).toBe( true );
+		expect( recovery.options[ 1 ][ key ] ).toMatchObject( {
+			access_owners: [ 10 ],
+			owners: [],
+			managers: [],
+			viewers: [ 8 ],
+			future_viewers: [ 7 ],
+		} );
+		const unchanged = scenario( 'reader-unchanged' );
+		expect( unchanged.result ).toBe( true );
+		expect( unchanged.writes ).toEqual( [] );
+	} );
+	it.each( [
+		[ 'older-form', 409 ],
+		[ 'self-history', 403 ],
+		[ 'self-cancel', 403 ],
+		[ 'self-recover', 403 ],
+		[ 'self-first-read', 403 ],
+		[ 'overlap', 503 ],
+		[ 'missing', 503 ],
+		[ 'revoked', 403 ],
+	] )( 'protects read-only grants in %s', ( name, status ) => {
+		const result = scenario( 'reader-' + name );
+		expect( result.result.data.status ).toBe( status );
+		expect( result.writes ).toEqual( [] );
+	} );
 	it.each( [ 'owner', 'manager', 'off-manager' ] )(
 		'allows viewing and cancellation for %s',
 		( name ) => {
